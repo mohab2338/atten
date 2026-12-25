@@ -1,0 +1,10 @@
+{
+    "chat.tools.terminal.autoApprove": {
+        "/^pdfinfo '/home/haroun/Downloads/Attendance system project description and Firebase guide\\.pdf' \\| head -20 && pdftotext -layout '/home/haroun/Downloads/Attendance system project description and Firebase guide\\.pdf' -$/": {
+            "approve": true,
+            "matchCommandLine": true
+        },
+        "git check-ignore": true,
+        "true": true
+    }
+}
