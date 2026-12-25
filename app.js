@@ -77,6 +77,13 @@ const range = () => `<div class="range-row">
   <div class="field"><label for="from">FROM</label><input type="date" id="from" value="${from}"></div>
   <div class="field"><label for="to">TO</label><input type="date" id="to" value="${to}"></div>
 </div>`;
+const userEntries = (id, a, b) => db.entries
+  .filter(e => e.id === id && (!a || e.date >= a) && (!b || e.date <= b))
+  .sort((x, y) => y.date.localeCompare(x.date) || y.at - x.at);
+const entriesTable = entries => table(['Type', 'Date', 'From', 'To', 'Note'], entries.map(e => [
+  `<span class="badge ${e.type === 'situation' ? 'tone-excused' : 'tone-overtime'}">${e.type === 'situation' ? 'Situation' : 'Overtime'}</span>`,
+  esc(e.date), esc(e.from), esc(e.to), `<span class="note-text" title="${esc(e.note)}">${esc(e.note || '—')}</span>`
+]));
 const views = {
   'Add time': () => pageHeading('Add a time entry', 'Record a situation or overtime period for a specific day.')
     + `<div class="card form-card">
@@ -86,9 +93,11 @@ const views = {
       <div class="field"><label for="b">TO</label><input type="time" id="b" value="10:00"></div>
       <div class="field grow"><label for="note">NOTE</label><input id="note" placeholder="What happened and why?"></div>
       <button data-do="add">Save entry</button></div>
-      <p class="notice">Situations are included in attendance calculations. Overtime is counted only when supported by recorded punches.</p>`,
+      <p class="notice">Situations are included in attendance calculations. Overtime is counted only when supported by recorded punches.</p>
+      <h2 class="section-heading">Recent entries</h2>${entriesTable(userEntries(me.id).slice(0, 10))}`,
   'My time': () => pageHeading('My attendance', 'Your daily punches and attendance totals for the selected period.')
-    + range() + summary(report(me.id)) + `<h2 class="section-heading">Daily attendance</h2>` + dayTable(me.id, report(me.id)),
+    + range() + summary(report(me.id)) + `<h2 class="section-heading">Daily attendance</h2>` + dayTable(me.id, report(me.id))
+    + `<h2 class="section-heading">Situations and overtime entered</h2>` + entriesTable(userEntries(me.id, from, to)),
   'My team': () => pageHeading('My team', 'A summary of attendance and overtime for your team.')
     + range() + `<h2 class="section-heading">Team attendance</h2>` + table(['Employee', 'Delay', 'Missed days', 'Excused', 'Overtime'], team().map(u => {
       const r = report(u.id);
