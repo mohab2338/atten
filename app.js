@@ -85,7 +85,7 @@ const entriesTable = (entries, canDelete = false) => table(
   entries.map(e => [
     `<span class="badge ${e.type === 'situation' ? 'tone-excused' : 'tone-overtime'}">${e.type === 'situation' ? 'Situation' : 'Overtime'}</span>`,
     esc(e.date), esc(e.from), esc(e.to), `<span class="note-text" title="${esc(e.note)}">${esc(e.note || '—')}</span>`,
-    ...(canDelete ? [`<button class="danger small" data-do="delete-entry" data-entry="${esc(e.key)}" aria-label="Delete ${esc(e.type)} for ${esc(e.date)}">Delete</button>`] : [])
+    ...(canDelete ? [`<button class="danger small" data-do="deleteEntry" data-entry="${esc(e.key)}" aria-label="Delete ${esc(e.type)} for ${esc(e.date)}">Delete</button>`] : [])
   ])
 );
 const views = {
