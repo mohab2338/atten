@@ -1,0 +1,14 @@
+const assert = require('assert');
+const { calcDay, cycleOf, dedupe, toMin } = require('./calc.js');
+const day = (t, e = [], d) => calcDay('2026-12-24', t.map(toMin), e, [], d);
+assert.deepStrictEqual(cycleOf('2026-12-25'), ['2026-12-25', '2027-01-24']);
+assert.deepStrictEqual(cycleOf('2027-01-24'), ['2026-12-25', '2027-01-24']);
+assert.deepStrictEqual(dedupe(['08:55', '09:10', '17:02', '17:20'].map(toMin)), [toMin('08:55'), toMin('17:20')]);
+assert.strictEqual(day(['09:40', '17:00']).delay, 40);
+const s = [{ type: 'situation', from: '09:00', to: '10:00' }];
+assert.strictEqual(day(['10:00', '17:00'], s).excused, 60);
+assert.strictEqual(day(['10:00', '17:00'], s, 'reject').delay, 60);
+assert.strictEqual(day([]).missed, 1);
+assert.strictEqual(day([], [], 'approve').missed, 0);
+assert.strictEqual(day(['09:00', '18:30'], [{ type: 'overtime', from: '17:00', to: '19:00' }]).overtime, 90);
+console.log('All tests passed');

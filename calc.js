@@ -1,0 +1,51 @@
+// Attendance rules. Times are minutes from midnight, dates are 'YYYY-MM-DD'.
+const START = 540, END = 1020;
+const toMin = t => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
+const iso = d => d.toISOString().slice(0, 10);
+function cycleOf(date) { // 25th to 24th
+  const [y, m, d] = date.split('-').map(Number);
+  const s = new Date(Date.UTC(y, d >= 25 ? m - 1 : m - 2, 25));
+  return [iso(s), iso(new Date(Date.UTC(s.getUTCFullYear(), s.getUTCMonth() + 1, 24)))];
+}
+function days(from, to) {
+  const out = [];
+  for (let d = new Date(from); iso(d) <= to; d.setUTCDate(d.getUTCDate() + 1)) out.push(iso(d));
+  return out;
+}
+function dedupe(times) { // groups within 60 min of the first punch
+  const groups = [];
+  [...times].sort((a, b) => a - b).forEach(t => {
+    const g = groups[groups.length - 1];
+    g && t - g[0] <= 60 ? g.push(t) : groups.push([t]);
+  });
+  return groups.map(g => g[0] < 720 ? g[0] : g[g.length - 1]);
+}
+const overlap = (a, b, c, d) => Math.max(0, Math.min(b, d) - Math.max(a, c));
+function calcDay(date, punches, entries, holidays, decision) {
+  const off = [5, 6].includes(new Date(date).getUTCDay()) || holidays.includes(date);
+  const p = dedupe(punches);
+  const r = { date, in: p[0], out: p.length > 1 ? p[p.length - 1] : undefined, off,
+    delay: 0, excused: 0, missed: 0, overtime: 0, incomplete: false, review: false,
+    notes: entries.map(e => e.note).filter(Boolean).join('; ') };
+  if (r.out !== undefined) entries.filter(e => e.type === 'overtime').forEach(e => {
+    const a = Math.max(toMin(e.from), r.in), b = Math.min(toMin(e.to), r.out);
+    if (b > a) r.overtime += b - a - (off ? 0 : overlap(a, b, START, END));
+  });
+  if (off) return r;
+  let raw = 0, excused = 0;
+  if (p.length !== 1) for (let t = START; t < END; t++) {
+    if (p.length && t >= r.in && t < r.out) continue;
+    raw++;
+    if (entries.some(e => e.type === 'situation' && t >= toMin(e.from) && t < toMin(e.to))) excused++;
+  }
+  const absent = p.length === 0 && excused === 0;
+  r.incomplete = p.length === 1;
+  r.review = raw > 0 || r.incomplete;
+  if (decision === 'approve') r.excused = raw;
+  else if (decision === 'reject') {
+    if (p.length < 2) r.missed = 1; else r.delay = raw;
+  } else if (absent) r.missed = 1;
+  else { r.excused = excused; r.delay = raw - excused; }
+  return r;
+}
+if (typeof module !== 'undefined') module.exports = { calcDay, cycleOf, dedupe, days, toMin };
