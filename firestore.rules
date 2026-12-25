@@ -1,0 +1,61 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{db}/documents {
+    function signedIn() {
+      return request.auth != null
+        && exists(/databases/$(db)/documents/users/$(request.auth.uid));
+    }
+
+    function isAdmin() {
+      return signedIn()
+        && get(/databases/$(db)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    function canSee(uid) {
+      return isAdmin() || (signedIn() && (request.auth.uid == uid
+        || get(/databases/$(db)/documents/users/$(uid)).data.managerUid == request.auth.uid));
+    }
+
+    match /users/{uid} {
+      allow read: if isAdmin() || (signedIn() && (request.auth.uid == uid
+        || resource.data.managerUid == request.auth.uid));
+      allow write: if isAdmin();
+      allow update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['mustChangePassword']);
+    }
+
+    match /punches/{id} {
+      allow read: if canSee(resource.data.uid);
+      allow write: if isAdmin();
+    }
+
+    match /entries/{id} {
+      allow read: if canSee(resource.data.uid);
+      allow create: if isAdmin() || (signedIn() && request.resource.data.uid == request.auth.uid
+        && request.resource.data.createdAt == request.time);
+      allow update: if isAdmin();
+      allow delete: if isAdmin() || (signedIn() && resource.data.uid == request.auth.uid);
+    }
+
+    match /evaluations/{id} {
+      allow read: if isAdmin() || (signedIn() && (resource.data.uid == request.auth.uid
+        || resource.data.managerUid == request.auth.uid));
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() || (signedIn()
+        && resource.data.managerUid == request.auth.uid
+        && resource.data.status == 'open'
+        && request.resource.data.status == 'submitted'
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['decisions', 'status', 'submittedAt']));
+    }
+
+    match /holidays/{id} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
+    match /devices/{id} {
+      allow read, write: if isAdmin();
+    }
+  }
+}

@@ -21,7 +21,21 @@ Firestore for accounts and data, and exports attendance reports to Excel.
 The browser app is made up of `index.html`, `app.js`, and `calc.js`. Firebase project
 configuration is in `app.js`; the web app relies on Firebase Authentication and Firestore
 security rules being configured in the Firebase project. The Excel library and Firebase
-browser SDK are loaded from their respective CDNs.
+browser SDK are loaded from their respective CDNs. Its responsive layout fills available
+desktop space, adapts controls and summary cards for phones, and keeps wide tables
+independently scrollable on smaller screens.
+
+## Firestore security rules
+
+The app's Firestore rules are kept in [`firestore.rules`](./firestore.rules). To apply them,
+open **Firebase Console → Firestore Database → Rules**, replace the rules with the contents
+of that file, and publish. Review the rules against any project-specific changes before
+replacing rules already in use.
+
+Employees may create their own situation and overtime entries and delete their own entries.
+Administrators can delete any entry. Managers can view their team's entries but cannot
+delete entries created by other users. The app's Delete button will only work after rules
+allowing an employee to delete their own entry have been published.
 
 ## Run locally
 

@@ -26,13 +26,20 @@
       min-height: 100vh;
       margin: 0;
       background:
-        radial-gradient(ellipse at 10% 0%, rgb(221 230 255 / 54%), transparent 34rem),
+        radial-gradient(ellipse at 10% 0%, rgb(221 230 255 / 62%), transparent 34rem),
+        radial-gradient(ellipse at 100% 30%, rgb(216 245 238 / 28%), transparent 30rem),
         #f4f6fb;
       color: var(--ink);
       font-size: 15px;
       line-height: 1.5;
     }
-    #bar, #app { width: min(1180px, 100%); margin-inline: auto; padding-inline: 28px; }
+    #bar, #app {
+      width: 100%;
+      max-width: 1600px;
+      min-width: 0;
+      margin-inline: auto;
+      padding-inline: clamp(14px, 3vw, 48px);
+    }
     #bar {
       display: flex;
       flex-wrap: wrap;
@@ -118,6 +125,9 @@
     button:active { transform: translateY(0); }
     button.alt { border-color: #e0e6f1; background: #fff; box-shadow: none; color: #46536c; }
     button.alt:hover { background: #f6f8fc; color: var(--brand-dark); }
+    button.danger { border-color: #f5d2d7; background: #fff1f2; box-shadow: none; color: #b7354a; }
+    button.danger:hover { border-color: #e9aab4; background: #ffe4e8; color: #97283c; }
+    button.small { min-height: 33px; padding-inline: 11px; border-radius: 9px; font-size: 12px; }
     input, select { width: auto; padding: 0 12px; outline: none; }
     input:focus, select:focus { border-color: #8198f0; box-shadow: 0 0 0 3px rgb(54 89 217 / 11%); }
     input::placeholder { color: #99a3b4; }
@@ -140,13 +150,22 @@
       background: var(--surface);
       box-shadow: var(--shadow);
     }
-    .toolbar, .form-card { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; padding: 18px; }
+    .toolbar, .form-card { display: flex; min-width: 0; flex-wrap: wrap; align-items: end; gap: 12px; padding: 18px; }
     .form-card { align-items: end; }
     .field { display: grid; min-width: 135px; gap: 6px; }
     .field label { color: #65718a; font-size: 12px; font-weight: 700; letter-spacing: .035em; }
     .field.grow { flex: 1 1 230px; }
-    .field input, .field select { width: 100%; }
-    .section-heading { margin: 24px 2px 10px; color: #38445c; font-size: 14px; font-weight: 750; }
+    .field input, .field select { width: 100%; max-width: 100%; min-width: 0; }
+    .section-heading {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      margin: 24px 2px 10px;
+      color: #38445c;
+      font-size: 14px;
+      font-weight: 750;
+    }
+    .section-heading::before { width: 4px; height: 18px; border-radius: 4px; background: linear-gradient(#6380ed, #43b79d); content: ""; }
     .range-row { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin: 0 0 15px; }
     .range-row .field { min-width: 160px; }
     .stats {
@@ -162,18 +181,18 @@
       overflow: hidden;
       border: 1px solid var(--line);
       border-radius: 15px;
-      background: #fff;
+      background: linear-gradient(135deg, var(--wash) 0%, #fff 83%);
       box-shadow: var(--shadow);
     }
     .stat::before { position: absolute; inset: 0 auto 0 0; width: 4px; background: var(--tone); content: ""; }
     .stat-label { display: block; margin-bottom: 10px; color: #68738a; font-size: 12px; font-weight: 650; }
     .stat-value { display: block; color: var(--tone); font-size: clamp(19px, 2.5vw, 25px); font-weight: 760; letter-spacing: -.04em; line-height: 1.15; }
-    .tone-delay { --tone: #c05b1a; --wash: #fff1e7; --edge: #f4c9ab; }
-    .tone-missed { --tone: #c23c52; --wash: #fff0f2; --edge: #f2c4cc; }
-    .tone-excused { --tone: #2974b7; --wash: #edf6ff; --edge: #c8e1fa; }
-    .tone-overtime { --tone: #168265; --wash: #eaf8f2; --edge: #c2eadb; }
+    .tone-delay { --tone: #ad4c12; --wash: #fff0df; --edge: #f2c89e; }
+    .tone-missed { --tone: #b62d48; --wash: #ffeaed; --edge: #efbbc4; }
+    .tone-excused { --tone: #236bb5; --wash: #e9f3ff; --edge: #bcd8f7; }
+    .tone-overtime { --tone: #11775b; --wash: #e5f7ef; --edge: #b6e5d1; }
     .table-card { overflow: hidden; }
-    .table-scroll { width: 100%; overflow-x: auto; overscroll-behavior-inline: contain; }
+    .table-scroll { width: 100%; max-width: 100%; overflow-x: auto; overscroll-behavior-inline: contain; }
     table { width: 100%; border-collapse: separate; border-spacing: 0; white-space: nowrap; }
     th, td { padding: 13px 15px; border-bottom: 1px solid #edf0f5; text-align: left; vertical-align: middle; }
     th {
@@ -204,8 +223,8 @@
       line-height: 1.2;
     }
     .badge.neutral { --tone: #66738a; --wash: #f1f3f7; --edge: #e2e6ed; }
-    .badge.approved { --tone: #168265; --wash: #eaf8f2; --edge: #c2eadb; }
-    .badge.rejected { --tone: #c23c52; --wash: #fff0f2; --edge: #f2c4cc; }
+    .badge.approved { --tone: #11775b; --wash: #e5f7ef; --edge: #b6e5d1; }
+    .badge.rejected { --tone: #b62d48; --wash: #ffeaed; --edge: #efbbc4; }
     .note-text { max-width: 260px; overflow: hidden; color: #647089; text-overflow: ellipsis; }
     .empty-state { padding: 25px; color: var(--muted); text-align: center; }
     .notice { padding: 12px 14px; border: 1px solid #dce5ff; border-radius: 12px; background: #f1f5ff; color: #4a5f9c; font-size: 13px; }
@@ -215,7 +234,7 @@
     .auth-card p { margin: 0 0 20px; color: var(--muted); font-size: 14px; }
     .auth-card button { width: 100%; margin-top: 5px; }
     @media (max-width: 760px) {
-      #bar, #app { padding-inline: 18px; }
+      #bar, #app { padding-inline: clamp(14px, 4vw, 24px); }
       #bar { padding-top: 17px; padding-bottom: 14px; gap: 6px; }
       #bar > b { width: calc(100% - 120px); margin: 0 auto 7px 0; font-size: 16px; }
       #bar > b::before { width: 36px; height: 36px; }
@@ -227,13 +246,20 @@
       th, td { padding: 11px 12px; }
     }
     @media (max-width: 430px) {
-      #bar, #app { padding-inline: 13px; }
+      #bar, #app { padding-inline: 12px; }
+      .card { border-radius: 14px; }
       .page-heading { margin-bottom: 16px; }
       .toolbar, .form-card { gap: 10px; padding: 14px; }
       .field, .field.grow { flex: 1 1 100%; min-width: 0; }
       .field button, .form-card > button, .toolbar > button { width: 100%; }
       .range-row { gap: 8px; }
       .range-row .field { flex: 1 1 calc(50% - 8px); min-width: 0; }
+      .range-row input { min-width: 0; }
+      th, td { padding: 10px; }
+    }
+    @media (max-width: 360px) {
+      .range-row { align-items: stretch; }
+      .range-row .field { flex-basis: 100%; }
     }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; }
