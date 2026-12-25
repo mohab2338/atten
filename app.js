@@ -41,37 +41,81 @@ function report(id, a = from, b = to) {
   });
 }
 const total = (rows, k) => rows.reduce((s, r) => s + r[k], 0);
-const summary = rows => `<div class="card">Delay <b>${hm(total(rows, 'delay'))}</b> · Missed days <b>${total(rows, 'missed')}</b> · Excused <b>${hm(total(rows, 'excused'))}</b> · Overtime <b>${hm(total(rows, 'overtime'))}</b></div>`;
-const table = (head, body) => `<div class="card"><table><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr>${body.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</table></div>`;
+const pageHeading = (title, description) => `<div class="page-heading"><div><h1>${title}</h1><p>${description}</p></div></div>`;
+const summary = rows => `<div class="stats">
+  <div class="stat tone-delay"><span class="stat-label">Delay</span><strong class="stat-value">${hm(total(rows, 'delay'))}</strong></div>
+  <div class="stat tone-missed"><span class="stat-label">Missed days</span><strong class="stat-value">${total(rows, 'missed')}</strong></div>
+  <div class="stat tone-excused"><span class="stat-label">Excused time</span><strong class="stat-value">${hm(total(rows, 'excused'))}</strong></div>
+  <div class="stat tone-overtime"><span class="stat-label">Overtime</span><strong class="stat-value">${hm(total(rows, 'overtime'))}</strong></div>
+</div>`;
+const table = (head, body) => `<div class="card table-card"><div class="table-scroll"><table>
+  <thead><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr></thead>
+  <tbody>${body.length ? body.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`).join('')
+    : `<tr><td class="empty-state" colspan="${head.length}">No records to show for this selection.</td></tr>`}</tbody>
+</table></div></div>`;
 const cells = r => ({ Date: r.date, Day: weekday(r.date), In: clock(r.in), Out: clock(r.out), Notes: r.notes,
   Delay: hm(r.delay), 'Missed day': r.missed, Excused: hm(r.excused), Overtime: hm(r.overtime),
   Status: r.off ? 'Day off' : r.incomplete ? 'Incomplete' : '' });
 const dayTable = (id, rows) => table(Object.keys(cells(rows[0] || { date: from, delay: 0, excused: 0, overtime: 0 })).concat('Decision'),
-  rows.map(r => Object.values(cells(r)).map(esc).concat(esc(db.evals[evalKey(id, r.date)]?.decisions[r.date] || ''))));
-const range = () => `<div class="row">From <input type="date" id="from" value="${from}"> to <input type="date" id="to" value="${to}"></div>`;
+  rows.map(r => {
+    const values = cells(r);
+    const decision = db.evals[evalKey(id, r.date)]?.decisions[r.date] || '';
+    return Object.entries(values).map(([key, value]) => {
+      if (key === 'Notes') {
+        const situation = db.entries.some(e => e.id === id && e.date === r.date && e.type === 'situation');
+        return `${situation ? '<span class="badge tone-excused">Situation</span> ' : ''}<span class="note-text" title="${esc(value)}">${esc(value || '—')}</span>`;
+      }
+      if (key === 'Delay' && r.delay > 0) return `<span class="badge tone-delay">${esc(value)}</span>`;
+      if (key === 'Missed day' && r.missed > 0) return `<span class="badge tone-missed">Missed</span>`;
+      if (key === 'Excused' && r.excused > 0) return `<span class="badge tone-excused">${esc(value)}</span>`;
+      if (key === 'Overtime' && r.overtime > 0) return `<span class="badge tone-overtime">${esc(value)}</span>`;
+      if (key === 'Status' && value) return `<span class="badge neutral">${esc(value)}</span>`;
+      return esc(value || '—');
+    }).concat(decision ? `<span class="badge ${decision === 'approve' ? 'approved' : 'rejected'}">${esc(decision)}</span>` : '—');
+  }));
+const range = () => `<div class="range-row">
+  <div class="field"><label for="from">FROM</label><input type="date" id="from" value="${from}"></div>
+  <div class="field"><label for="to">TO</label><input type="date" id="to" value="${to}"></div>
+</div>`;
 const views = {
-  'Add time': () => `<div class="card row"><select id="type"><option value="situation">Situation</option><option value="overtime">Overtime</option></select>
-    <input type="date" id="date" value="${TODAY}"><input type="time" id="a" value="09:00"><input type="time" id="b" value="10:00">
-    <input id="note" placeholder="What happened and why?" size="34"><button data-do="add">Save</button></div>`,
-  'My time': () => range() + summary(report(me.id)) + dayTable(me.id, report(me.id)),
-  'My team': () => range() + table(['Employee', 'Delay', 'Missed days', 'Excused', 'Overtime'], team().map(u => {
+  'Add time': () => pageHeading('Add a time entry', 'Record a situation or overtime period for a specific day.')
+    + `<div class="card form-card">
+      <div class="field"><label for="type">ENTRY TYPE</label><select id="type"><option value="situation">Situation</option><option value="overtime">Overtime</option></select></div>
+      <div class="field"><label for="date">DATE</label><input type="date" id="date" value="${TODAY}"></div>
+      <div class="field"><label for="a">FROM</label><input type="time" id="a" value="09:00"></div>
+      <div class="field"><label for="b">TO</label><input type="time" id="b" value="10:00"></div>
+      <div class="field grow"><label for="note">NOTE</label><input id="note" placeholder="What happened and why?"></div>
+      <button data-do="add">Save entry</button></div>
+      <p class="notice">Situations are included in attendance calculations. Overtime is counted only when supported by recorded punches.</p>`,
+  'My time': () => pageHeading('My attendance', 'Your daily punches and attendance totals for the selected period.')
+    + range() + summary(report(me.id)) + `<h2 class="section-heading">Daily attendance</h2>` + dayTable(me.id, report(me.id)),
+  'My team': () => pageHeading('My team', 'A summary of attendance and overtime for your team.')
+    + range() + `<h2 class="section-heading">Team attendance</h2>` + table(['Employee', 'Delay', 'Missed days', 'Excused', 'Overtime'], team().map(u => {
       const r = report(u.id);
-      return [esc(u.name), hm(total(r, 'delay')), total(r, 'missed'), hm(total(r, 'excused')), hm(total(r, 'overtime'))];
-    })) + table(['Employee', 'Date', 'Day', 'From', 'To', 'Note'], db.entries.filter(e => e.type === 'overtime' && e.date >= from && e.date <= to && person(e.id)?.manager === me.id)
-      .map(e => [person(e.id).name, e.date, weekday(e.date), e.from, e.to, e.note].map(esc))),
-  Evaluation: () => Object.entries(db.evals).filter(([k, v]) => v.status === 'open' && person(k.split('_')[0])?.manager === me.id).map(([k, v]) => {
+      return [esc(u.name), `<span class="badge tone-delay">${hm(total(r, 'delay'))}</span>`, `<span class="badge tone-missed">${total(r, 'missed')}</span>`,
+        `<span class="badge tone-excused">${hm(total(r, 'excused'))}</span>`, `<span class="badge tone-overtime">${hm(total(r, 'overtime'))}</span>`];
+    })) + `<h2 class="section-heading">Overtime entries</h2>` + table(['Employee', 'Date', 'Day', 'From', 'To', 'Note'], db.entries.filter(e => e.type === 'overtime' && e.date >= from && e.date <= to && person(e.id)?.manager === me.id)
+      .map(e => [esc(person(e.id).name), esc(e.date), esc(weekday(e.date)), esc(e.from), esc(e.to), `<span class="note-text" title="${esc(e.note)}">${esc(e.note || '—')}</span>`])),
+  Evaluation: () => pageHeading('Attendance evaluation', 'Review and decide on each flagged attendance line for your team.')
+    + (Object.entries(db.evals).filter(([k, v]) => v.status === 'open' && person(k.split('_')[0])?.manager === me.id).map(([k, v]) => {
       const [id, start] = k.split('_');
       const lines = report(id, ...cycleOf(start)).filter(r => r.review);
       return `<h3>${esc(person(id).name)}, cycle from ${start}</h3>` + table(['Date', 'Day', 'In', 'Out', 'Missing', 'Excuse', 'Decision'], lines.map(r =>
-        [r.date, weekday(r.date), clock(r.in), clock(r.out), r.missed ? 'Missed day' : r.incomplete ? 'One punch only' : hm(r.delay + r.excused), esc(r.notes),
-          `<select data-k="${esc(k)}" data-d="${r.date}"><option value="">Choose</option><option value="approve">Approve</option><option value="reject">Reject</option></select>`]))
-        + `<button data-do="submit" data-k="${esc(k)}">Submit</button>`;
-    }).join('') || '<div class="card">Nothing to evaluate.</div>',
-  Reports: () => `<div class="row"><select id="who">${staff().map(u => `<option value="${esc(u.id)}" ${u.id === who ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}</select></div>` + range()
-    + `<div class="row"><button data-do="start">Manager evaluation</button><button data-do="export" class="alt">Export Excel</button><button data-do="reopen" class="alt">Reopen evaluation</button>
-       <span>Status: ${esc(db.evals[evalKey(who, from)]?.status || 'not started')}</span></div>` + summary(report(who)) + dayTable(who, report(who)),
-  'Import and holidays': () => `<div class="card row"><input type="file" id="file" accept=".xlsx"><button data-do="template" class="alt">Download template</button></div>
-    <div class="card row"><input type="date" id="hol"><button data-do="holiday">Add holiday</button> ${db.holidays.map(esc).join(', ')}</div>`
+        [esc(r.date), esc(weekday(r.date)), esc(clock(r.in)), esc(clock(r.out)),
+          r.missed ? '<span class="badge tone-missed">Missed day</span>' : r.incomplete ? '<span class="badge neutral">One punch only</span>' : `<span class="badge tone-delay">${hm(r.delay + r.excused)}</span>`,
+          `${db.entries.some(e => e.id === id && e.date === r.date && e.type === 'situation') ? '<span class="badge tone-excused">Situation</span> ' : ''}<span class="note-text" title="${esc(r.notes)}">${esc(r.notes || '—')}</span>`,
+          `<select aria-label="Decision for ${esc(r.date)}" data-k="${esc(k)}" data-d="${r.date}"><option value="">Choose</option><option value="approve">Approve</option><option value="reject">Reject</option></select>`]))
+        + `<div class="toolbar"><button data-do="submit" data-k="${esc(k)}">Submit evaluation</button></div>`;
+    }).join('') || '<div class="card empty-state">There are no attendance evaluations waiting for you.</div>'),
+  Reports: () => pageHeading('Attendance reports', 'Review attendance details and export reports for employees.')
+    + `<div class="toolbar card"><div class="field grow"><label for="who">EMPLOYEE</label><select id="who">${staff().map(u => `<option value="${esc(u.id)}" ${u.id === who ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}</select></div>
+       <button data-do="start">Start manager evaluation</button><button data-do="export" class="alt">Export Excel</button><button data-do="reopen" class="alt">Reopen evaluation</button>
+       <span class="badge neutral">Evaluation: ${esc(db.evals[evalKey(who, from)]?.status || 'not started')}</span></div>` + range()
+    + summary(report(who)) + `<h2 class="section-heading">Daily attendance</h2>` + dayTable(who, report(who)),
+  'Import and holidays': () => pageHeading('Data and holidays', 'Import fingerprint attendance records and maintain company holidays.')
+    + `<h2 class="section-heading">Import punch records</h2><div class="card toolbar"><div class="field grow"><label for="file">EXCEL WORKBOOK (.XLSX)</label><input type="file" id="file" accept=".xlsx"></div><button data-do="template" class="alt">Download template</button></div>
+    <h2 class="section-heading">Company holidays</h2><div class="card toolbar"><div class="field"><label for="hol">HOLIDAY DATE</label><input type="date" id="hol"></div><button data-do="holiday">Add holiday</button></div>
+    <div class="card toolbar"><span class="muted">Added dates</span><strong>${db.holidays.length ? db.holidays.map(esc).join(', ') : 'No holidays added yet.'}</strong></div>`
 };
 function render() {
   const own = me.role === 'employee' || (me.role === 'manager' && me.employeeId);
@@ -151,10 +195,10 @@ document.addEventListener('change', e => {
   render();
 });
 auth.onAuthStateChanged(async user => {
-  if (!user) return $('#app').innerHTML = '<div class="card row"><input id="user" placeholder="Username"><input id="pass" type="password" placeholder="Password"><button id="signin">Sign in</button></div>';
+  if (!user) return $('#app').innerHTML = '<section class="card auth-card"><h1>Welcome back</h1><p>Sign in to view your attendance workspace.</p><div class="field"><label for="user">USERNAME</label><input id="user" placeholder="Username" autocomplete="username"></div><div class="field"><label for="pass">PASSWORD</label><input id="pass" type="password" placeholder="Password" autocomplete="current-password"></div><button id="signin">Sign in</button></section>';
   try {
     const mine = await store.collection('users').doc(user.uid).get();
-    if (mine.data().mustChangePassword) $('#app').innerHTML = '<div class="card row"><input id="new" type="password" placeholder="New password"><button id="setpass">Change password</button></div>';
+  if (mine.data().mustChangePassword) $('#app').innerHTML = '<section class="card auth-card"><h1>Set a new password</h1><p>Update your temporary password to continue.</p><div class="field"><label for="new">NEW PASSWORD</label><input id="new" type="password" placeholder="New password" autocomplete="new-password"></div><button id="setpass">Change password</button></section>';
     else await load();
   } catch (err) { alert(err.message); }
 });
