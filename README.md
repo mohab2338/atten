@@ -17,8 +17,19 @@ Firestore for accounts and data, and exports attendance reports to Excel.
   They can also import fingerprint punches from an Excel file, add holidays, start/reopen
   manager evaluations, and export reports.
 - **Attendance calculations** combine punches, deduplicate punches within 60 minutes,
-  calculate missed time from 09:00–17:00, treat Friday and Saturday as days off, and use
-  cycles from the 25th through the 24th.
+  count delay minutes only after 09:15 and early-leaving minutes only before 16:30,
+  treat Friday and Saturday as days off, and use cycles from the 25th through the 24th.
+  The admin report can calculate salary deductions for all employees: each started
+  15-minute block of accumulated delay equals a quarter day. Missed days are listed
+  separately and are not added to that delay-based deduction.
+- **Manager evaluations** notify managers in the app when the administrator starts a
+  review. Managers make separate attendance/situation and overtime decisions, which
+  employees can see in their daily attendance table. Initial reviews close at 5:00 PM
+  local time on their start date; reopened reviews close after one hour. Admins may close
+  reviews manually at any time. An open app closes and records expired reviews, while
+  Firestore rules block late manager submissions even if the app is offline; if nobody is
+  signed in at the deadline, the status is recorded as closed on the next app visit.
+  Publish the updated `firestore.rules` when deploying these changes.
 - **Device synchronization** is a separate Python script (`sync.py`) that reads device
   punches and uploads them to Firestore. It is not part of the published website.
 - **Windows desktop app** wraps the attendance web interface in Electron and includes a

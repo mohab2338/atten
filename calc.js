@@ -1,5 +1,5 @@
-// Attendance rules. Times are minutes from midnight, dates are 'YYYY-MM-DD'.
-const START = 540, END = 1020;
+// Attendance rules. Penalties accrue from 09:15 through 16:30; normal work hours remain 09:00–17:00.
+const START = 540, END = 1020, PENALTY_START = 555, PENALTY_END = 990;
 const toMin = t => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
 const iso = d => d.toISOString().slice(0, 10);
 function cycleOf(date) { // 25th to 24th
@@ -29,7 +29,10 @@ function dedupe(times) { // groups within 60 min of the first punch
   return groups.map(g => g[0] < 720 ? g[0] : g[g.length - 1]);
 }
 const overlap = (a, b, c, d) => Math.max(0, Math.min(b, d) - Math.max(a, c));
-function calcDay(date, punches, entries, holidays, decision) {
+function salaryDeductionDays(delayMinutes) {
+  return Math.ceil(Math.max(0, delayMinutes) / 15) * 0.25;
+}
+function calcDay(date, punches, entries, holidays, decision, overtimeDecision) {
   const off = [5, 6].includes(new Date(date).getUTCDay()) || holidays.includes(date);
   const p = dedupe(punches);
   const r = { date, in: p[0], out: p.length > 1 ? p[p.length - 1] : undefined, off,
@@ -39,9 +42,10 @@ function calcDay(date, punches, entries, holidays, decision) {
     const a = Math.max(toMin(e.from), r.in), b = Math.min(toMin(e.to), r.out);
     if (b > a) r.overtime += b - a - (off ? 0 : overlap(a, b, START, END));
   });
+  if (overtimeDecision === 'reject') r.overtime = 0;
   if (off) return r;
   let raw = 0, excused = 0;
-  if (p.length !== 1) for (let t = START; t < END; t++) {
+  if (p.length !== 1) for (let t = PENALTY_START; t < PENALTY_END; t++) {
     if (p.length && t >= r.in && t < r.out) continue;
     raw++;
     if (entries.some(e => e.type === 'situation' && t >= toMin(e.from) && t < toMin(e.to))) excused++;
@@ -56,4 +60,4 @@ function calcDay(date, punches, entries, holidays, decision) {
   else { r.excused = excused; r.delay = raw - excused; }
   return r;
 }
-if (typeof module !== 'undefined') module.exports = { calcDay, cycleOf, dedupe, days, shiftMonths, toMin };
+if (typeof module !== 'undefined') module.exports = { calcDay, cycleOf, dedupe, days, salaryDeductionDays, shiftMonths, toMin };

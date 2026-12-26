@@ -14,11 +14,72 @@ const companyLogo = profile => {
     ? { src: 'assets/gateworx-logo.png', name: 'GATEWORX' }
     : { src: 'assets/gatelock-logo.png', name: 'GateLock' };
 };
-let users = [], db, me, view = '', who, openSummary = '', [from, to] = cycleOf(TODAY);
+let users = [], db, me, view = '', who, openSummary = '', showDeductions = false, [from, to] = cycleOf(TODAY);
+let evaluationTimer;
 let deviceSettings = { devices: [], credentialConfigured: false, credentialFileName: '' };
 let discoveredDeviceUsers = [], deviceMessage = '', selectedDeviceId = '', editingDeviceId = '', pendingProvision = null;
 let devicePeriod = '7', deviceStart = '', deviceEnd = '';
 const rowsOf = async q => (await q.get()).docs.map(d => ({ ...d.data(), key: d.id }));
+const timestampDate = value => typeof value?.toDate === 'function'
+  ? value.toDate()
+  : value ? new Date(value) : null;
+function evaluationDeadline(evaluation) {
+  const explicit = timestampDate(evaluation.closeAt);
+  if (explicit) return explicit;
+  const started = timestampDate(evaluation.startedAt);
+  if (!started) return null;
+  started.setHours(17, 0, 0, 0);
+  return started;
+}
+const evaluationIsOpen = evaluation => evaluation?.status === 'open'
+  && (!evaluationDeadline(evaluation) || evaluationDeadline(evaluation).getTime() > Date.now());
+const decisionsFor = (evaluation, date) => {
+  const decision = evaluation?.decisions?.[date];
+  return typeof decision === 'string'
+    ? { attendance: decision, overtime: '' }
+    : { attendance: decision?.attendance || '', overtime: decision?.overtime || '' };
+};
+function endOfTodayAtFive() {
+  const closeAt = new Date();
+  closeAt.setHours(17, 0, 0, 0);
+  return closeAt;
+}
+function scheduleEvaluationRefresh() {
+  clearTimeout(evaluationTimer);
+  const nextDeadline = Object.values(db.evals).filter(evaluation => evaluation.status === 'open')
+    .map(evaluationDeadline).filter(date => date && date.getTime() > Date.now())
+    .sort((a, b) => a - b)[0];
+  if (!nextDeadline) return;
+  evaluationTimer = setTimeout(() => load().catch(error => alert(error.message)),
+    Math.min(nextDeadline.getTime() - Date.now() + 100, 2147483000));
+}
+async function closeExpiredEvaluations(evaluations) {
+  const expired = evaluations.filter(evaluation => evaluation.status === 'open' && timestampDate(evaluation.closeAt)
+    && evaluationDeadline(evaluation)?.getTime() <= Date.now());
+  for (let index = 0; index < expired.length; index += 400) {
+    const batch = store.batch();
+    expired.slice(index, index + 400).forEach(evaluation => batch.update(
+      store.collection('evaluations').doc(evaluation.key),
+      { status: 'closed', closedAt: firebase.firestore.Timestamp.now() }
+    ));
+    await batch.commit();
+  }
+  expired.forEach(evaluation => { evaluation.status = 'closed'; });
+}
+async function addLegacyEvaluationDeadlines(evaluations, admin) {
+  if (!admin) return;
+  const legacy = evaluations.filter(evaluation => evaluation.status === 'open' && !evaluation.closeAt && evaluation.startedAt);
+  for (let index = 0; index < legacy.length; index += 400) {
+    const batch = store.batch();
+    legacy.slice(index, index + 400).forEach(evaluation => {
+      const closeAt = new Date(evaluation.startedAt);
+      closeAt.setHours(17, 0, 0, 0);
+      evaluation.closeAt = firebase.firestore.Timestamp.fromDate(closeAt);
+      batch.update(store.collection('evaluations').doc(evaluation.key), { closeAt: evaluation.closeAt });
+    });
+    await batch.commit();
+  }
+}
 const punchExpired = punch => punch.date < RETENTION_START
   || (typeof punch.expiresAt?.toMillis === 'function' && punch.expiresAt.toMillis() <= Date.now());
 function uniquePunches(punches) {
@@ -56,8 +117,15 @@ async function load() {
   let evs = [];
   if (admin) evs = await rowsOf(store.collection('evaluations'));
   else for (const f of me.role === 'manager' ? ['uid', 'managerUid'] : ['uid']) evs.push(...await rowsOf(store.collection('evaluations').where(f, '==', uid)));
+  const uniqueEvaluations = [...new Map(evs.map(evaluation => [evaluation.key, evaluation])).values()];
+  await addLegacyEvaluationDeadlines(uniqueEvaluations, admin);
+  if (admin || me.role === 'manager') {
+    await closeExpiredEvaluations(uniqueEvaluations.filter(evaluation =>
+      admin || evaluation.managerUid === uid));
+  }
   db = { punches, entries, holidays: (await rowsOf(store.collection('holidays'))).map(h => h.key),
-    evals: Object.fromEntries(evs.map(e => [e.key, { ...e, at: e.startedAt, decisions: e.decisions || {} }])) };
+    evals: Object.fromEntries(uniqueEvaluations.map(e => [e.key, { ...e, at: e.startedAt, decisions: e.decisions || {} }])) };
+  scheduleEvaluationRefresh();
   if (window.desktopAPI && admin) deviceSettings = await window.desktopAPI.getDeviceSettings();
   who = who || staff()[0]?.id;
   render();
@@ -74,13 +142,15 @@ const evalKey = (id, date) => id + '_' + cycleOf(date)[0];
 function report(id, a = from, b = to) {
   return days(a, b).filter(d => d >= RETENTION_START && d <= TODAY).map(date => {
     const ev = db.evals[evalKey(id, date)];
+    const decisions = decisionsFor(ev, date);
     const punches = db.punches.filter(p => p.id === id && p.date === date);
     const entries = db.entries.filter(e => e.id === id && e.date === date && (!ev || e.at <= ev.at));
     const result = calcDay(date, punches.map(p => toMin(p.time)), entries, db.holidays,
-      ev?.status === 'submitted' ? ev.decisions[date] : undefined);
+      ev?.status === 'submitted' ? decisions.attendance : undefined,
+      ev?.status === 'submitted' ? decisions.overtime : undefined);
     return date === TODAY
-      ? { ...result, delay: 0, excused: 0, missed: 0, overtime: 0, review: false, currentDay: true }
-      : result;
+      ? { ...result, delay: 0, excused: 0, missed: 0, overtime: 0, review: false, currentDay: true, decisions }
+      : { ...result, decisions };
   });
 }
 const total = (rows, k) => rows.reduce((s, r) => s + r[k], 0);
@@ -97,29 +167,29 @@ const summaryDetails = (kind, rows, id) => {
   };
   let head, body;
   if (kind === 'delay') {
-    head = ['Date', 'First punch', 'Last punch', 'Delay'];
-    body = matching.map(r => [esc(r.date), esc(clock(r.in)), esc(clock(r.out)), `<span class="badge tone-delay">${hm(r.delay)}</span>`]);
+    head = ['Date', 'Weekday', 'First punch', 'Last punch', 'Delay'];
+    body = matching.map(r => [esc(r.date), esc(weekday(r.date)), esc(clock(r.in)), esc(clock(r.out)), `<span class="badge tone-delay">${hm(r.delay)}</span>`]);
   } else if (kind === 'missed') {
-    head = ['Date', 'First punch', 'Last punch', 'Attendance'];
-    body = matching.map(r => [esc(r.date), esc(clock(r.in)), esc(clock(r.out)),
+    head = ['Date', 'Weekday', 'First punch', 'Last punch', 'Attendance'];
+    body = matching.map(r => [esc(r.date), esc(weekday(r.date)), esc(clock(r.in)), esc(clock(r.out)),
       `<span class="badge tone-missed">${r.in === undefined ? 'No punches recorded' : 'Missed day'}</span>`]);
   } else if (kind === 'excused') {
-    head = ['Date', 'Situation entries', 'Excused time'];
+    head = ['Date', 'Weekday', 'Situation entries', 'Excused time'];
     body = matching.map(r => {
       const entries = dayEntries(r.date, 'situation');
       const times = entries.length
         ? entries.map(e => `<span class="summary-time-entry">${esc(e.from)}–${esc(e.to)}${e.note ? ` · ${esc(e.note)}` : ''}</span>`).join('')
         : '<span class="muted">No situation entry; time was excused by evaluation.</span>';
-      return [esc(r.date), times, `<span class="badge tone-excused">${hm(r.excused)}</span>`];
+      return [esc(r.date), esc(weekday(r.date)), times, `<span class="badge tone-excused">${hm(r.excused)}</span>`];
     });
   } else {
-    head = ['Date', 'Overtime entries', 'Credited overtime'];
+    head = ['Date', 'Weekday', 'Overtime entries', 'Credited overtime'];
     body = matching.map(r => {
       const entries = dayEntries(r.date, 'overtime');
       const times = entries.length
         ? entries.map(e => `<span class="summary-time-entry">${esc(e.from)}–${esc(e.to)}${e.note ? ` · ${esc(e.note)}` : ''}</span>`).join('')
         : '<span class="muted">No overtime entry found.</span>';
-      return [esc(r.date), times, `<span class="badge tone-overtime">${hm(r.overtime)}</span>`];
+      return [esc(r.date), esc(weekday(r.date)), times, `<span class="badge tone-overtime">${hm(r.overtime)}</span>`];
     });
   }
   const titles = { delay: 'Delay details', missed: 'Missed-day details', excused: 'Excused-time details', overtime: 'Overtime details' };
@@ -141,6 +211,13 @@ const summary = (rows, id) => {
     </button>`).join('')}
   </div>${openSummary ? summaryDetails(openSummary, rows, id) : ''}`;
 };
+const managerEvaluationNotice = () => {
+  const count = Object.entries(db.evals).filter(([key, evaluation]) =>
+    evaluationIsOpen(evaluation) && person(key.split('_')[0])?.manager === me.id).length;
+  return count
+    ? `<div class="notice evaluation-notice" role="status"><strong>Manager evaluation requested</strong><span>${count} employee evaluation${count === 1 ? ' is' : 's are'} waiting for your review.</span><button type="button" class="alt small" data-tab="Evaluation">Review now</button></div>`
+    : '';
+};
 const table = (head, body) => `<div class="card table-card"><div class="table-scroll"><table>
   <thead><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr></thead>
   <tbody>${body.length ? body.map(row => {
@@ -150,33 +227,43 @@ const table = (head, body) => `<div class="card table-card"><div class="table-sc
   }).join('')
     : `<tr><td class="empty-state" colspan="${head.length}">No records to show for this selection.</td></tr>`}</tbody>
 </table></div></div>`;
-const cells = r => ({ Date: r.date, Day: weekday(r.date), In: clock(r.in), Out: clock(r.out), Notes: r.notes,
+const cells = r => ({ Date: r.date, Weekday: weekday(r.date), In: clock(r.in), Out: clock(r.out), Notes: r.notes,
   Delay: hm(r.delay), 'Missed day': r.missed, Excused: hm(r.excused), Overtime: hm(r.overtime),
   Status: r.off ? 'Day off' : r.incomplete ? 'Incomplete' : '' });
 const dayTable = (id, rows) => table(
-  ['Date', 'Day', 'Device punches', 'Delay', 'Missed day', 'Situation / description', 'Excused', 'Overtime / description', 'Credited overtime', 'Decision'],
+  ['Date', 'Weekday', 'Device punches', 'Delay', 'Missed day', 'Situation / description', 'Excused', 'Overtime / description', 'Credited overtime', 'Manager decisions'],
   rows.map(r => {
     const evaluation = db.evals[evalKey(id, r.date)];
+    const dayDecisions = decisionsFor(evaluation, r.date);
     const dayEntries = db.entries.filter(e => e.id === id && e.date === r.date
       && (!evaluation || e.at <= evaluation.at));
     const situations = dayEntries.filter(e => e.type === 'situation');
     const overtime = dayEntries.filter(e => e.type === 'overtime');
     const punches = db.punches.filter(p => p.id === id && p.date === r.date)
       .sort((a, b) => a.time.localeCompare(b.time));
-    const decision = evaluation?.decisions[r.date] || '';
     const tone = r.missed ? 'tone-missed' : r.delay ? 'tone-delay'
       : r.excused ? 'tone-excused' : r.overtime ? 'tone-overtime' : '';
-    const entryDetails = (entries, empty) => entries.length
-      ? entries.map(e => `<span class="ledger-entry"><strong>${esc(e.from)}–${esc(e.to)}</strong>${e.note ? `<span>${esc(e.note)}</span>` : ''}</span>`).join('')
+    const decisionStatus = decision => evaluation?.status === 'open' ? '<span class="badge neutral">Pending review</span>'
+      : evaluation?.status === 'submitted' ? `<span class="badge ${decision === 'approve' ? 'approved' : decision === 'reject' ? 'rejected' : 'neutral'}">${decision === 'approve' ? 'Approved' : decision === 'reject' ? 'Rejected' : 'Not reviewed'}</span>`
+      : '';
+    const entryDetails = (entries, empty, decision) => entries.length
+      ? entries.map(e => `<span class="ledger-entry"><strong>${esc(e.from)}–${esc(e.to)}</strong>${e.note ? `<span>${esc(e.note)}</span>` : ''}${decisionStatus(decision)}</span>`).join('')
       : `<span class="muted">${empty}</span>`;
     const punchDetails = punches.length
       ? `<span class="punch-count">${punches.length} punch${punches.length === 1 ? '' : 'es'}</span><span class="ledger-times">${punches.map(p => `${esc(p.time)}${p.site ? ` · ${esc(p.site)}` : ''}`).join(', ')}</span>`
       : '<span class="muted">No device punches</span>';
     const situationDetails = situations.length
-      ? entryDetails(situations, '')
-      : r.excused ? `<span class="muted">Approved · ${hm(r.excused)}</span>` : '<span class="muted">—</span>';
-    const decisionBadge = decision
-      ? `<span class="badge ${decision === 'approve' ? 'approved' : 'rejected'}">${esc(decision)}</span>` : '—';
+      ? entryDetails(situations, '', dayDecisions.attendance)
+      : '<span class="muted">No situation entry</span>';
+    const decisions = [
+      dayDecisions.attendance ? `<span class="ledger-entry"><strong>Attendance / situations</strong>${decisionStatus(dayDecisions.attendance)}</span>` : '',
+      dayDecisions.overtime ? `<span class="ledger-entry"><strong>Overtime</strong>${decisionStatus(dayDecisions.overtime)}</span>` : ''
+    ].filter(Boolean).join('') || '—';
+    const missedStatus = r.missed
+      ? `<span class="badge tone-missed">Missed</span>${decisionStatus(dayDecisions.attendance)}`
+      : r.in === undefined && !r.off && dayDecisions.attendance === 'approve'
+        ? '<span class="badge tone-excused">Missed · Approved</span>'
+      : '—';
     return {
       className: `ledger-row ${tone}`,
       cells: [
@@ -184,16 +271,26 @@ const dayTable = (id, rows) => table(
         `${esc(weekday(r.date))}${r.currentDay ? '<span class="ledger-substatus">Current day · totals finalize tomorrow</span>' : r.off ? '<span class="ledger-substatus">Day off</span>' : r.incomplete ? '<span class="ledger-substatus">Incomplete</span>' : ''}`,
         punchDetails,
         r.delay ? `<span class="badge tone-delay">${hm(r.delay)}</span>` : '—',
-        r.missed ? '<span class="badge tone-missed">Missed</span>' : '—',
+        missedStatus,
         situationDetails,
         r.excused ? `<span class="badge tone-excused">${hm(r.excused)}</span>` : '—',
-        entryDetails(overtime, '—'),
+        entryDetails(overtime, '—', dayDecisions.overtime),
         r.overtime ? `<span class="badge tone-overtime">${hm(r.overtime)}</span>` : '—',
-        decisionBadge
+        decisions
       ]
     };
   })
 );
+const salaryDeductions = () => `<section class="salary-deductions">
+  <div class="report-section-heading"><div><h2 class="section-heading">Salary delay deductions</h2><p class="muted">Every started 15 minutes of calculated delay equals ¼ day. Missed days are shown separately.</p></div></div>
+  ${table(['Employee', 'Calculated delay', 'Missed days (separate)', 'Salary deduction'], staff().map(employee => {
+    const rows = report(employee.id);
+    const delayMinutes = total(rows, 'delay');
+    const deduction = salaryDeductionDays(delayMinutes);
+    return [esc(employee.name), hm(delayMinutes), String(total(rows, 'missed')),
+      `<span class="badge ${deduction ? 'tone-delay' : 'neutral'}">${deduction.toFixed(2)} day${deduction === 1 ? '' : 's'}</span>`];
+  }))}
+</section>`;
 const range = () => `<div class="range-row">
   <div class="field"><label for="from">FROM</label><input type="date" id="from" min="${RETENTION_START}" value="${from}"></div>
   <div class="field"><label for="to">TO</label><input type="date" id="to" min="${RETENTION_START}" value="${to}"></div>
@@ -329,30 +426,61 @@ const views = {
     + range() + summary(report(me.id), me.id) + `<h2 class="section-heading">Daily attendance</h2>` + dayTable(me.id, report(me.id))
     + `<h2 class="section-heading">Situations and overtime entered</h2>` + entriesTable(userEntries(me.id, from, to), true),
   'My team': () => pageHeading('My team', 'A summary of attendance and overtime for your team.')
+    + managerEvaluationNotice()
     + range() + `<h2 class="section-heading">Team attendance</h2>` + table(['Employee', 'Delay', 'Missed days', 'Excused', 'Overtime'], team().map(u => {
       const r = report(u.id);
       return [esc(u.name), `<span class="badge tone-delay">${hm(total(r, 'delay'))}</span>`, `<span class="badge tone-missed">${total(r, 'missed')}</span>`,
         `<span class="badge tone-excused">${hm(total(r, 'excused'))}</span>`, `<span class="badge tone-overtime">${hm(total(r, 'overtime'))}</span>`];
-    })) + `<h2 class="section-heading">Overtime entries</h2>` + table(['Employee', 'Date', 'Day', 'From', 'To', 'Note'], db.entries.filter(e => e.type === 'overtime' && e.date >= from && e.date <= to && person(e.id)?.manager === me.id)
+    }))     + `<h2 class="section-heading">Overtime entries</h2>` + table(['Employee', 'Date', 'Weekday', 'From', 'To', 'Note'], db.entries.filter(e => e.type === 'overtime' && e.date >= from && e.date <= to && person(e.id)?.manager === me.id)
       .map(e => [esc(person(e.id).name), esc(e.date), esc(weekday(e.date)), esc(e.from), esc(e.to), `<span class="note-text" title="${esc(e.note)}">${esc(e.note || '—')}</span>`])),
-  Evaluation: () => pageHeading('Attendance evaluation', 'Review and decide on each flagged attendance line for your team.')
-    + (Object.entries(db.evals).filter(([k, v]) => v.status === 'open' && person(k.split('_')[0])?.manager === me.id).map(([k, v]) => {
-      const [id, start] = k.split('_');
-      const lines = report(id, ...cycleOf(start)).filter(r => r.review);
-      return `<h3>${esc(person(id).name)}, cycle from ${start}</h3>` + table(['Date', 'Day', 'In', 'Out', 'Missing', 'Excuse', 'Decision'], lines.map(r =>
-        [esc(r.date), esc(weekday(r.date)), esc(clock(r.in)), esc(clock(r.out)),
-          r.missed ? '<span class="badge tone-missed">Missed day</span>' : r.incomplete ? '<span class="badge neutral">One punch only</span>' : `<span class="badge tone-delay">${hm(r.delay + r.excused)}</span>`,
-          `${db.entries.some(e => e.id === id && e.date === r.date && e.type === 'situation') ? '<span class="badge tone-excused">Situation</span> ' : ''}<span class="note-text" title="${esc(r.notes)}">${esc(r.notes || '—')}</span>`,
-          `<select aria-label="Decision for ${esc(r.date)}" data-k="${esc(k)}" data-d="${r.date}"><option value="">Choose</option><option value="approve">Approve</option><option value="reject">Reject</option></select>`]))
-        + `<div class="toolbar"><button data-do="submit" data-k="${esc(k)}">Submit evaluation</button></div>`;
-    }).join('') || '<div class="card empty-state">There are no attendance evaluations waiting for you.</div>'),
+  Evaluation: () => {
+    const openReviews = Object.entries(db.evals).filter(([key, evaluation]) =>
+      evaluationIsOpen(evaluation) && person(key.split('_')[0])?.manager === me.id);
+    return pageHeading('Attendance evaluation', 'Review the attendance/situation and overtime requests for your team.')
+      + managerEvaluationNotice()
+      + (openReviews.map(([key, evaluation]) => {
+        const [id, start] = key.split('_');
+        const reviewRows = report(id, ...cycleOf(start)).filter(row => {
+          const entries = db.entries.filter(entry => entry.id === id && entry.date === row.date
+            && (!evaluation || entry.at <= evaluation.at));
+          return row.review || entries.some(entry => entry.type === 'situation' || entry.type === 'overtime');
+        });
+        const lines = reviewRows.map(row => {
+          const entries = db.entries.filter(entry => entry.id === id && entry.date === row.date
+            && (!evaluation || entry.at <= evaluation.at));
+          const situations = entries.filter(entry => entry.type === 'situation');
+          const overtime = entries.filter(entry => entry.type === 'overtime');
+          const decisions = decisionsFor(evaluation, row.date);
+          const selection = (category, value) => `<select aria-label="${category} decision for ${esc(row.date)}" data-k="${esc(key)}" data-d="${esc(row.date)}" data-category="${category}"><option value="">Choose</option><option value="approve" ${value === 'approve' ? 'selected' : ''}>Approve</option><option value="reject" ${value === 'reject' ? 'selected' : ''}>Reject</option></select>`;
+          const entryText = list => list.length
+            ? list.map(entry => `${esc(entry.from)}–${esc(entry.to)}${entry.note ? ` · ${esc(entry.note)}` : ''}`).join('<br>')
+            : '<span class="muted">—</span>';
+          const attendanceReason = row.missed
+            ? '<span class="badge tone-missed">Missed day</span>'
+            : row.incomplete ? '<span class="badge neutral">One punch only</span>'
+              : `<span class="badge tone-delay">${hm(row.delay + row.excused)}</span>`;
+          return [
+            esc(row.date), esc(weekday(row.date)), esc(clock(row.in)), esc(clock(row.out)),
+            attendanceReason,
+            entryText(situations),
+            row.review || situations.length ? selection('attendance', decisions.attendance) : '<span class="muted">Not required</span>',
+            entryText(overtime),
+            overtime.length ? selection('overtime', decisions.overtime) : '<span class="muted">Not required</span>'
+          ];
+        });
+        return `<h3>${esc(person(id)?.name || id)}, cycle from ${esc(start)}</h3>`
+          + table(['Date', 'Weekday', 'In', 'Out', 'Attendance', 'Situations / excuses', 'Attendance decision', 'Overtime requests', 'Overtime decision'], lines)
+          + `<div class="toolbar"><button data-do="submit" data-k="${esc(key)}">Submit evaluation</button></div>`;
+      }).join('') || '<div class="card empty-state">There are no attendance evaluations waiting for you.</div>');
+  },
   Reports: () => pageHeading('Attendance report', 'Select an employee and date range to review every stored punch and the calculated attendance details.')
     + `<div class="toolbar filterbar card">
        <div class="field employee-filter"><label for="who">EMPLOYEE</label><select id="who">${staff().map(u => `<option value="${esc(u.id)}" ${u.id === who ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}</select></div>
        <div class="field date-filter"><label for="from">FROM</label><input type="date" id="from" min="${RETENTION_START}" value="${from}"></div>
        <div class="field date-filter"><label for="to">TO</label><input type="date" id="to" min="${RETENTION_START}" value="${to}"></div>
-       <div class="filter-actions"><button data-do="start">Manager evaluation</button><button data-do="export" class="alt">Export Excel</button><button data-do="reopen" class="alt">Reopen evaluation</button></div>
+       <div class="filter-actions"><button data-do="calculateDeductions" class="alt">${showDeductions ? 'Hide salary deductions' : 'Calculate salary deductions'}</button><button data-do="start">Notify managers &amp; start evaluation</button><button data-do="closeEvaluation" class="alt">Close evaluation</button><button data-do="export" class="alt">Export Excel</button><button data-do="reopen" class="alt">Reopen selected evaluation</button></div>
        <span class="badge neutral">Evaluation: ${esc(db.evals[evalKey(who, from)]?.status || 'not started')}</span></div>`
+    + (showDeductions ? salaryDeductions() : '')
     + summary(report(who), who) + `<div class="report-section-heading"><h2 class="section-heading">Attendance details</h2><span class="report-period">${esc(from)} – ${esc(to)}</span></div>` + dayTable(who, report(who)),
   'Fingerprint devices': deviceSyncPage,
   'Import and holidays': () => pageHeading('Data and holidays', 'Import fingerprint attendance records and maintain company holidays.')
@@ -365,7 +493,8 @@ function render() {
   const tabs = me.role === 'admin' ? ['Reports', ...(window.desktopAPI ? ['Fingerprint devices'] : []), 'Import and holidays']
     : [...(own ? ['Add time', 'My time'] : []), ...(me.role === 'manager' ? ['My team', 'Evaluation'] : [])];
   if (!tabs.includes(view)) view = tabs[0];
-  const pending = Object.entries(db.evals).filter(([k, v]) => v.status === 'open' && person(k.split('_')[0])?.manager === me.id).length;
+  const pending = Object.entries(db.evals).filter(([key, evaluation]) =>
+  evaluationIsOpen(evaluation) && person(key.split('_')[0])?.manager === me.id).length;
   const logo = companyLogo(me);
   $('#bar').classList.toggle('gatelock-theme', logo.name === 'GateLock');
   $('#bar').innerHTML = `<div class="brand-lockup" aria-label="${logo.name} Attendance">
@@ -520,15 +649,68 @@ const actions = {
   async start() {
     const [a, b] = cycleOf(from);
     if (b >= TODAY) return alert('This cycle has not ended yet.');
-    for (const u of staff().filter(u => u.manager && !db.evals[evalKey(u.id, a)]))
-      await store.collection('evaluations').doc(evalKey(u.id, a)).set({ uid: u.id, managerUid: u.manager, status: 'open', startedAt: Date.now(), decisions: {} });
+    const closeAt = endOfTodayAtFive();
+    if (closeAt.getTime() <= Date.now()) throw new Error('The evaluation deadline is 5:00 PM today. Start this evaluation before 5:00 PM.');
+    const eligible = staff().filter(employee => employee.manager && !db.evals[evalKey(employee.id, a)]);
+    for (let index = 0; index < eligible.length; index += 400) {
+      const batch = store.batch();
+      eligible.slice(index, index + 400).forEach(employee => batch.set(
+        store.collection('evaluations').doc(evalKey(employee.id, a)),
+        {
+          uid: employee.id,
+          managerUid: employee.manager,
+          status: 'open',
+          startedAt: Date.now(),
+          closeAt: firebase.firestore.Timestamp.fromDate(closeAt),
+          decisions: {}
+        }
+      ));
+      await batch.commit();
+    }
+    const count = eligible.length;
+    if (!count) throw new Error('No new manager evaluations were created. Reopen a selected evaluation if it was already closed.');
   },
-  async reopen() { if (db.evals[evalKey(who, from)]) await store.collection('evaluations').doc(evalKey(who, from)).update({ status: 'open' }); },
+  calculateDeductions() { showDeductions = !showDeductions; },
+  async closeEvaluation() {
+    const cycleStart = cycleOf(from)[0];
+    const open = Object.entries(db.evals).filter(([key, evaluation]) =>
+      key.endsWith(`_${cycleStart}`) && evaluationIsOpen(evaluation));
+    if (!open.length) throw new Error('There are no open evaluations in this cycle to close.');
+    for (let index = 0; index < open.length; index += 400) {
+      const batch = store.batch();
+      open.slice(index, index + 400).forEach(([key]) => batch.update(
+        store.collection('evaluations').doc(key),
+        { status: 'closed', closedAt: firebase.firestore.Timestamp.now() }
+      ));
+      await batch.commit();
+    }
+  },
+  async reopen() {
+    const key = evalKey(who, from);
+    if (!db.evals[key]) throw new Error('Start a manager evaluation for this cycle before reopening it.');
+    await store.collection('evaluations').doc(key).update({
+      status: 'open',
+      reopenedAt: Date.now(),
+      startedAt: Date.now(),
+      closeAt: firebase.firestore.Timestamp.fromDate(new Date(Date.now() + 60 * 60 * 1000))
+    });
+  },
   async submit(el) {
-    const picks = [...document.querySelectorAll('select[data-d]')].filter(s => s.dataset.k === el.dataset.k);
-    if (picks.some(s => !s.value)) return alert('Choose approve or reject on every line.');
-    await store.collection('evaluations').doc(el.dataset.k).update({ status: 'submitted', submittedAt: Date.now(),
-      decisions: Object.fromEntries(picks.map(s => [s.dataset.d, s.value])) });
+    const picks = [...document.querySelectorAll('select[data-d][data-category]')].filter(s => s.dataset.k === el.dataset.k);
+    if (picks.some(s => !s.value)) throw new Error('Choose approve or reject for every attendance and overtime item before submitting.');
+    const decisions = { ...(db.evals[el.dataset.k]?.decisions || {}) };
+    picks.forEach(select => {
+      const dateDecision = typeof decisions[select.dataset.d] === 'string'
+        ? { attendance: decisions[select.dataset.d], overtime: '' }
+        : { ...(decisions[select.dataset.d] || {}) };
+      dateDecision[select.dataset.category] = select.value;
+      decisions[select.dataset.d] = dateDecision;
+    });
+    await store.collection('evaluations').doc(el.dataset.k).update({
+      status: 'submitted',
+      submittedAt: Date.now(),
+      decisions
+    });
   },
   async holiday() { if ($('#hol').value) await store.collection('holidays').doc($('#hol').value).set({}); },
   export() {
@@ -554,7 +736,7 @@ async function importFile(file) {
   await savePunches(good);
   await load();
 }
-const loginMarkup = () => `<section class="card auth-card">
+const loginMarkup = () => `<form class="card auth-card" id="signin-form">
   <div class="auth-brand" role="img" aria-label="GATEWORX and GateLock logos alternate">
     <img class="auth-logo-first" src="assets/gateworx-logo.png" alt="" aria-hidden="true">
     <img class="auth-logo-second" src="assets/gatelock-logo.png" alt="" aria-hidden="true">
@@ -562,8 +744,8 @@ const loginMarkup = () => `<section class="card auth-card">
   <h1>Welcome back</h1><p>Sign in to view your attendance workspace.</p>
   <div class="field"><label for="user">USERNAME</label><input id="user" placeholder="Username" autocomplete="username"></div>
   <div class="field"><label for="pass">PASSWORD</label><input id="pass" type="password" placeholder="Password" autocomplete="current-password"></div>
-  <button id="signin">Sign in</button>
-</section>`;
+  <button id="signin" type="submit">Sign in</button>
+</form>`;
 const passwordMarkup = profile => {
   const logo = companyLogo(profile);
   return `<section class="card auth-card">
@@ -576,8 +758,7 @@ const passwordMarkup = profile => {
 document.addEventListener('click', async e => {
   const el = e.target.closest('button'); if (!el) return;
   try {
-    if (el.id === 'signin') await auth.signInWithEmailAndPassword($('#user').value.trim().toLowerCase() + '@attendance.local', $('#pass').value);
-    else if (el.id === 'setpass') {
+    if (el.id === 'setpass') {
       await auth.currentUser.updatePassword($('#new').value);
       await store.collection('users').doc(auth.currentUser.uid).update({ mustChangePassword: false });
       await load();
@@ -592,11 +773,15 @@ document.addEventListener('click', async e => {
   } catch (err) { alert(err.message); }
 });
 document.addEventListener('submit', async event => {
-  if (event.target.id !== 'employee-create-form') return;
+  if (!['employee-create-form', 'signin-form'].includes(event.target.id)) return;
   event.preventDefault();
   try {
-    await actions.createEmployee();
-    await load();
+    if (event.target.id === 'signin-form') {
+      await auth.signInWithEmailAndPassword($('#user').value.trim().toLowerCase() + '@attendance.local', $('#pass').value);
+    } else {
+      await actions.createEmployee();
+      await load();
+    }
   } catch (err) { alert(err.message); }
 });
 document.addEventListener('change', e => {
@@ -608,6 +793,7 @@ document.addEventListener('change', e => {
   else if (id === 'device-from') deviceStart = value;
   else if (id === 'device-to') deviceEnd = value;
   else if (id === 'fetch-device') selectedDeviceId = value;
+  else if (e.target.matches('select[data-k][data-d][data-category]')) return;
   else return;
   openSummary = '';
   render();

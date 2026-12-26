@@ -44,9 +44,18 @@ service cloud.firestore {
       allow update: if isAdmin() || (signedIn()
         && resource.data.managerUid == request.auth.uid
         && resource.data.status == 'open'
+        && (!('closeAt' in resource.data) || request.time < resource.data.closeAt)
         && request.resource.data.status == 'submitted'
         && request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['decisions', 'status', 'submittedAt']));
+          .hasOnly(['decisions', 'status', 'submittedAt']))
+        || (signedIn()
+          && resource.data.managerUid == request.auth.uid
+          && resource.data.status == 'open'
+          && 'closeAt' in resource.data
+          && request.time >= resource.data.closeAt
+          && request.resource.data.status == 'closed'
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['status', 'closedAt']));
     }
 
     match /holidays/{id} {
