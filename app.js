@@ -15,6 +15,9 @@ const companyLogo = profile => {
     : { src: 'assets/gatelock-logo.png', name: 'GateLock' };
 };
 let users = [], db, me, view = '', who, openSummary = '', [from, to] = cycleOf(TODAY);
+let deviceSettings = { devices: [], credentialConfigured: false, credentialFileName: '' };
+let discoveredDeviceUsers = [], deviceMessage = '', selectedDeviceId = '', editingDeviceId = '', pendingProvision = null;
+let devicePeriod = '7', deviceStart = '', deviceEnd = '';
 const rowsOf = async q => (await q.get()).docs.map(d => ({ ...d.data(), key: d.id }));
 async function load() {
   const uid = auth.currentUser.uid, U = store.collection('users');
@@ -31,6 +34,7 @@ async function load() {
   else for (const f of me.role === 'manager' ? ['uid', 'managerUid'] : ['uid']) evs.push(...await rowsOf(store.collection('evaluations').where(f, '==', uid)));
   db = { punches, entries, holidays: (await rowsOf(store.collection('holidays'))).map(h => h.key),
     evals: Object.fromEntries(evs.map(e => [e.key, { ...e, at: e.startedAt, decisions: e.decisions || {} }])) };
+  if (window.desktopAPI && admin) deviceSettings = await window.desktopAPI.getDeviceSettings();
   who = who || staff()[0]?.id;
   render();
 }
@@ -139,6 +143,73 @@ const range = () => `<div class="range-row">
   <div class="field"><label for="from">FROM</label><input type="date" id="from" value="${from}"></div>
   <div class="field"><label for="to">TO</label><input type="date" id="to" value="${to}"></div>
 </div>`;
+const deviceAdminToken = async () => {
+  if (me?.role !== 'admin' || !auth.currentUser) throw new Error('Sign in as an administrator to manage devices.');
+  return auth.currentUser.getIdToken();
+};
+const deviceSyncPage = () => {
+  if (!window.desktopAPI) return pageHeading('Fingerprint devices', 'Device controls are available in the Windows desktop app.')
+    + '<div class="card empty-state">Open the installed desktop application to manage local fingerprint devices.</div>';
+  const editing = deviceSettings.devices.find(device => device.id === editingDeviceId);
+  const selected = deviceSettings.devices.find(device => device.id === selectedDeviceId) || deviceSettings.devices[0];
+  const periodControls = devicePeriod === 'custom'
+    ? `<div class="field"><label for="device-from">FROM</label><input id="device-from" type="date" value="${esc(deviceStart || from)}"></div>
+       <div class="field"><label for="device-to">TO</label><input id="device-to" type="date" value="${esc(deviceEnd || TODAY)}"></div>`
+    : '';
+  const status = deviceMessage ? `<div class="notice device-message" role="status">${esc(deviceMessage)}</div>` : '';
+  const deviceRows = deviceSettings.devices.length ? deviceSettings.devices.map(device =>
+    `<article class="device-card card">
+      <div class="device-card-heading"><div><h3>${esc(device.name)}</h3><p>${esc(device.site)} · ${esc(device.ip)}:${device.port}</p></div><span class="badge neutral">${device.hasCommKey ? 'Key stored securely' : 'Default key'}</span></div>
+      <div class="device-actions">
+        <button type="button" data-do="testDevice" data-device="${esc(device.id)}" class="alt small">Test connection</button>
+        <button type="button" data-do="scanDeviceUsers" data-device="${esc(device.id)}" class="alt small">Sync users</button>
+        <button type="button" data-do="editDevice" data-device="${esc(device.id)}" class="alt small">Edit</button>
+        <button type="button" data-do="removeDevice" data-device="${esc(device.id)}" class="danger small">Delete</button>
+      </div>
+    </article>`).join('') : '<div class="card empty-state">No devices added yet. Add a device IP and port to get started.</div>';
+  const discovered = discoveredDeviceUsers.length ? `<h2 class="section-heading">Users found on ${esc(selected?.name || 'device')}</h2>
+    ${table(['Device ID', 'Name', 'Account status', 'Action'], discoveredDeviceUsers.map(user => [
+      esc(user.employeeId), esc(user.name),
+      user.existing ? '<span class="badge approved">Account exists</span>' : '<span class="badge tone-delay">Not in Firebase</span>',
+      user.existing ? '<span class="muted">Already linked</span>' : `<button type="button" class="small" data-do="prepareEmployee" data-employee="${esc(user.employeeId)}">Create account</button>`
+    ]))}` : '';
+  const createEmployeeDialog = pendingProvision ? `<div class="dialog-backdrop">
+    <form class="device-dialog card" id="employee-create-form">
+      <h2>Create employee account</h2>
+      <p>Device user <strong>${esc(pendingProvision.name)}</strong> (ID ${esc(pendingProvision.employeeId)}). The account will require a password change at first sign-in.</p>
+      <div class="field"><label for="new-employee-name">FULL NAME</label><input id="new-employee-name" value="${esc(pendingProvision.name)}" required maxlength="100"></div>
+      <div class="field"><label for="new-employee-username">LOGIN USERNAME</label><input id="new-employee-username" value="${esc(pendingProvision.username)}" required maxlength="60" autocomplete="off"></div>
+      <div class="field"><label for="new-employee-password">TEMPORARY PASSWORD</label><input id="new-employee-password" type="password" required minlength="6" autocomplete="new-password"></div>
+      <div class="device-actions"><button type="button" class="alt" data-do="cancelEmployee">Cancel</button><button type="submit">Create account</button></div>
+    </form>
+  </div>` : '';
+  return pageHeading('Fingerprint devices', 'Manage local device connections, discover employees, and fetch attendance records.')
+    + status
+    + `<section class="card device-credential">
+       <div><h2>Firebase administrator credentials</h2><p>Selected service-account JSON stays on this computer and is never included in the installer.</p>
+       <span class="badge ${deviceSettings.credentialConfigured ? 'approved' : 'neutral'}">${deviceSettings.credentialConfigured ? `Configured · ${esc(deviceSettings.credentialFileName)}` : 'Not configured'}</span></div>
+       <button type="button" class="alt" data-do="selectDeviceCredential">${deviceSettings.credentialConfigured ? 'Change local credential' : 'Select credential file'}</button>
+      </section>
+      <section class="device-layout">
+        <div><h2 class="section-heading">${editing ? 'Edit fingerprint device' : 'Add fingerprint device'}</h2>
+          <div class="card form-card device-form">
+            <div class="field"><label for="device-name">DEVICE NAME</label><input id="device-name" value="${esc(editing?.name || '')}" placeholder="Main office" maxlength="80"></div>
+            <div class="field"><label for="device-site">SITE CODE</label><input id="device-site" value="${esc(editing?.site || '')}" placeholder="A" maxlength="30"></div>
+            <div class="field"><label for="device-ip">IP ADDRESS</label><input id="device-ip" value="${esc(editing?.ip || '')}" placeholder="192.168.1.201" inputmode="decimal"></div>
+            <div class="field"><label for="device-port">PORT</label><input id="device-port" type="number" min="1" max="65535" value="${editing?.port || 4370}"></div>
+            <div class="field grow"><label for="device-key">COMMUNICATION KEY</label><input id="device-key" inputmode="numeric" placeholder="${editing?.hasCommKey ? 'Saved securely; blank keeps current key' : '0 (default)'}"></div>
+            <div class="device-actions"><button type="button" data-do="${editing ? 'updateDevice' : 'addDevice'}">${editing ? 'Save changes' : 'Add device'}</button>${editing ? '<button type="button" class="alt" data-do="cancelDeviceEdit">Cancel</button>' : ''}</div>
+          </div>
+        </div>
+        <div><h2 class="section-heading">Saved devices</h2><div class="device-list">${deviceRows}</div></div>
+      </section>
+      <h2 class="section-heading">Fetch attendance records</h2>
+      <div class="card toolbar device-fetch">
+        <div class="field"><label for="fetch-device">DEVICE</label><select id="fetch-device">${deviceSettings.devices.map(device => `<option value="${esc(device.id)}" ${selected?.id === device.id ? 'selected' : ''}>${esc(device.name)} · ${esc(device.site)}</option>`).join('')}</select></div>
+        <div class="field"><label for="device-period">DURATION</label><select id="device-period"><option value="1" ${devicePeriod === '1' ? 'selected' : ''}>Today</option><option value="7" ${devicePeriod === '7' ? 'selected' : ''}>Last 7 days</option><option value="30" ${devicePeriod === '30' ? 'selected' : ''}>Last 30 days</option><option value="custom" ${devicePeriod === 'custom' ? 'selected' : ''}>Custom dates</option></select></div>
+        ${periodControls}<button type="button" data-do="fetchDeviceRecords" ${selected ? '' : 'disabled'}>Fetch and sync records</button>
+      </div>${discovered}${createEmployeeDialog}`;
+};
 const userEntries = (id, a, b) => db.entries
   .filter(e => e.id === id && (!a || e.date >= a) && (!b || e.date <= b))
   .sort((x, y) => y.date.localeCompare(x.date) || y.at - x.at);
@@ -190,6 +261,7 @@ const views = {
        <div class="filter-actions"><button data-do="start">Manager evaluation</button><button data-do="export" class="alt">Export Excel</button><button data-do="reopen" class="alt">Reopen evaluation</button></div>
        <span class="badge neutral">Evaluation: ${esc(db.evals[evalKey(who, from)]?.status || 'not started')}</span></div>`
     + summary(report(who), who) + `<div class="report-section-heading"><h2 class="section-heading">Attendance details</h2><span class="report-period">${esc(from)} – ${esc(to)}</span></div>` + dayTable(who, report(who)),
+  'Fingerprint devices': deviceSyncPage,
   'Import and holidays': () => pageHeading('Data and holidays', 'Import fingerprint attendance records and maintain company holidays.')
     + `<h2 class="section-heading">Import punch records</h2><div class="card toolbar"><div class="field grow"><label for="file">EXCEL WORKBOOK (.XLSX)</label><input type="file" id="file" accept=".xlsx"></div><button data-do="template" class="alt">Download template</button></div>
     <h2 class="section-heading">Company holidays</h2><div class="card toolbar"><div class="field"><label for="hol">HOLIDAY DATE</label><input type="date" id="hol"></div><button data-do="holiday">Add holiday</button></div>
@@ -197,7 +269,7 @@ const views = {
 };
 function render() {
   const own = me.role === 'employee' || (me.role === 'manager' && me.employeeId);
-  const tabs = me.role === 'admin' ? ['Reports', 'Import and holidays']
+  const tabs = me.role === 'admin' ? ['Reports', ...(window.desktopAPI ? ['Fingerprint devices'] : []), 'Import and holidays']
     : [...(own ? ['Add time', 'My time'] : []), ...(me.role === 'manager' ? ['My team', 'Evaluation'] : [])];
   if (!tabs.includes(view)) view = tabs[0];
   const pending = Object.entries(db.evals).filter(([k, v]) => v.status === 'open' && person(k.split('_')[0])?.manager === me.id).length;
@@ -213,6 +285,136 @@ function render() {
 }
 const actions = {
   logout: () => auth.signOut().then(() => location.reload()),
+  async selectDeviceCredential() {
+    const selected = await window.desktopAPI.selectServiceAccount();
+    if (!selected) return;
+    deviceSettings = { ...deviceSettings, ...selected };
+    deviceMessage = 'Firebase administrator credential selected locally.';
+  },
+  async addDevice() {
+    const commKey = $('#device-key').value.trim() || '0';
+    deviceSettings.devices = await window.desktopAPI.saveDevice({
+      name: $('#device-name').value, site: $('#device-site').value,
+      ip: $('#device-ip').value, port: $('#device-port').value,
+      commKey, adminToken: await deviceAdminToken()
+    });
+    selectedDeviceId = deviceSettings.devices.at(-1)?.id || '';
+    editingDeviceId = '';
+    deviceMessage = 'Fingerprint device added.';
+  },
+  async updateDevice() {
+    const commKey = $('#device-key').value.trim();
+    deviceSettings.devices = await window.desktopAPI.saveDevice({
+      id: editingDeviceId, name: $('#device-name').value, site: $('#device-site').value,
+      ip: $('#device-ip').value, port: $('#device-port').value,
+      ...(commKey ? { commKey } : {}), adminToken: await deviceAdminToken()
+    });
+    selectedDeviceId = editingDeviceId;
+    editingDeviceId = '';
+    deviceMessage = 'Fingerprint device updated.';
+  },
+  async removeDevice(el) {
+    const device = deviceSettings.devices.find(item => item.id === el.dataset.device);
+    if (!device || !confirm(`Delete ${device.name} from this computer?`)) return;
+    deviceSettings.devices = await window.desktopAPI.deleteDevice({
+      id: device.id, adminToken: await deviceAdminToken()
+    });
+    if (selectedDeviceId === device.id) selectedDeviceId = deviceSettings.devices[0]?.id || '';
+    discoveredDeviceUsers = [];
+    deviceMessage = `${device.name} was deleted.`;
+  },
+  editDevice(el) {
+    editingDeviceId = el.dataset.device;
+    deviceMessage = '';
+  },
+  cancelDeviceEdit() { editingDeviceId = ''; },
+  async testDevice(el) {
+    selectedDeviceId = el.dataset.device;
+    const result = await window.desktopAPI.runDeviceOperation({
+      op: 'test-device', deviceId: selectedDeviceId, adminToken: await deviceAdminToken()
+    });
+    deviceMessage = result.connected ? 'Device connection successful.' : 'Device did not respond.';
+  },
+  async scanDeviceUsers(el) {
+    selectedDeviceId = el.dataset.device;
+    const result = await window.desktopAPI.runDeviceOperation({
+      op: 'scan-users', deviceId: selectedDeviceId, adminToken: await deviceAdminToken()
+    });
+    const known = new Set(users.filter(user => user.employeeId).map(user => String(user.employeeId)));
+    discoveredDeviceUsers = result.users.map(user => ({
+      ...user,
+      existing: known.has(String(user.employeeId)),
+      username: String(user.employeeId).toLowerCase().replace(/[^a-z0-9._-]/g, '')
+    }));
+    const missing = discoveredDeviceUsers.filter(user => !user.existing).length;
+    deviceMessage = `Found ${result.users.length} device users; ${missing} need Firebase accounts. Create accounts individually to set their temporary passwords.`;
+  },
+  prepareEmployee(el) {
+    pendingProvision = discoveredDeviceUsers.find(user => user.employeeId === el.dataset.employee) || null;
+  },
+  cancelEmployee() { pendingProvision = null; },
+  async createEmployee() {
+    if (!pendingProvision) throw new Error('Scan a device and select an unmatched user first.');
+    const fullName = $('#new-employee-name').value.trim();
+    const username = $('#new-employee-username').value.trim().toLowerCase();
+    const password = $('#new-employee-password').value;
+    if (password.length < 6) throw new Error('Temporary passwords must be at least 6 characters.');
+    const result = await window.desktopAPI.runDeviceOperation({
+      op: 'create-employee',
+      deviceId: selectedDeviceId,
+      employeeId: pendingProvision.employeeId,
+      fullName,
+      username,
+      password,
+      adminToken: await deviceAdminToken()
+    });
+    discoveredDeviceUsers = discoveredDeviceUsers.map(user => user.employeeId === result.employeeId
+      ? { ...user, existing: true, username: result.username } : user);
+    pendingProvision = null;
+    deviceMessage = `Created Firebase account ${result.username} for employee ${result.employeeId}. The user will be asked to change their temporary password at first sign-in.`;
+  },
+  async fetchDeviceRecords() {
+    const deviceId = $('#fetch-device').value;
+    if (!deviceId) throw new Error('Add a fingerprint device before fetching records.');
+    selectedDeviceId = deviceId;
+    let startDate, endDate;
+    if (devicePeriod === 'custom') {
+      startDate = $('#device-from').value;
+      endDate = $('#device-to').value;
+      if (!startDate || !endDate || startDate > endDate) throw new Error('Choose a valid custom date range.');
+    } else {
+      const daysBack = Number(devicePeriod);
+      if (![1, 7, 30].includes(daysBack)) throw new Error('Choose a valid fetch duration.');
+      endDate = TODAY;
+      const start = new Date(`${TODAY}T00:00:00Z`);
+      start.setUTCDate(start.getUTCDate() - daysBack + 1);
+      startDate = start.toISOString().slice(0, 10);
+    }
+    const result = await window.desktopAPI.runDeviceOperation({
+      op: 'fetch-records', deviceId, startDate, endDate,
+      adminToken: await deviceAdminToken()
+    });
+    const device = deviceSettings.devices.find(item => item.id === deviceId);
+    const byEmployeeId = new Map(users.filter(user => user.employeeId)
+      .map(user => [String(user.employeeId), user.id]));
+    const valid = result.records.filter(record => {
+      record.uid = byEmployeeId.get(String(record.employeeId));
+      return record.uid && /^[\w-]+$/.test(String(record.employeeId))
+        && /^\d{4}-\d\d-\d\d$/.test(record.date)
+        && /^([01]\d|2[0-3]):[0-5]\d$/.test(record.time);
+    });
+    for (let index = 0; index < valid.length; index += 400) {
+      const batch = store.batch();
+      valid.slice(index, index + 400).forEach(record => batch.set(
+        store.collection('punches').doc([record.employeeId, device.site, record.date, record.time].join('_')),
+        { uid: record.uid, employeeId: record.employeeId, site: device.site, date: record.date, time: record.time }
+      ));
+      await batch.commit();
+    }
+    const skipped = result.records.length - valid.length;
+    const recordCount = count => `${count} record${count === 1 ? '' : 's'}`;
+    deviceMessage = `Fetched ${recordCount(result.records.length)} from ${device.name}; synced ${recordCount(valid.length)} to attendance. ${skipped ? `Skipped ${recordCount(skipped)} with no matching employee or valid data.` : 'All fetched records matched existing employees.'}`;
+  },
   async add() {
     const [type, date, a, b, note] = ['#type', '#date', '#a', '#b', '#note'].map(s => $(s).value);
     if (!date || !(a < b)) return alert('Choose a date, and an end time after the start.');
@@ -302,11 +504,24 @@ document.addEventListener('click', async e => {
     else if (el.dataset.do) { await actions[el.dataset.do](el); if (!['logout', 'export', 'template'].includes(el.dataset.do)) await load(); }
   } catch (err) { alert(err.message); }
 });
+document.addEventListener('submit', async event => {
+  if (event.target.id !== 'employee-create-form') return;
+  event.preventDefault();
+  try {
+    await actions.createEmployee();
+    await load();
+  } catch (err) { alert(err.message); }
+});
 document.addEventListener('change', e => {
   const { id, value, files } = e.target;
   if (id === 'file') return importFile(files[0]);
   if (id === 'me') me = person(value); else if (id === 'who') who = value;
-  else if (id === 'from') from = value; else if (id === 'to') to = value; else return;
+  else if (id === 'from') from = value; else if (id === 'to') to = value;
+  else if (id === 'device-period') devicePeriod = value;
+  else if (id === 'device-from') deviceStart = value;
+  else if (id === 'device-to') deviceEnd = value;
+  else if (id === 'fetch-device') selectedDeviceId = value;
+  else return;
   openSummary = '';
   render();
 });

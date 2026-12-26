@@ -1,3 +1,8 @@
 node_modules/
 dist/
+build/
+desktop/bin/
+.venv/
+__pycache__/
+*.py[cod]
 serviceAccount.json

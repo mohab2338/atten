@@ -19,8 +19,12 @@ Firestore for accounts and data, and exports attendance reports to Excel.
   cycles from the 25th through the 24th.
 - **Device synchronization** is a separate Python script (`sync.py`) that reads device
   punches and uploads them to Firestore. It is not part of the published website.
-- **Windows desktop app** wraps the attendance web interface in Electron. GitHub Actions
-  builds a Windows installer; the Android app is not included in this build.
+- **Windows desktop app** wraps the attendance web interface in Electron and includes a
+  separate administrator-only fingerprint-device page. It can save device connections
+  on the local computer, test connections, discover device users, provision Firebase
+  employee accounts with an administrator-selected service-account file, and fetch
+  punch records for a chosen date period. GitHub Actions builds a Windows installer;
+  the Android app is not included in this build.
 
 The browser app is made up of `index.html`, `app.js`, `calc.js`, and the company logos
 in `assets/`. The login screen alternates between GATEWORX and GateLock; after sign-in,
@@ -54,12 +58,37 @@ python3 -m http.server 8000
 
 Then open <http://localhost:8000>.
 
-To run the Windows desktop shell during development, install Node.js 22 or later and run:
+To run the Windows desktop shell during development, install Node.js 22 or later and
+Python 3.11. Create an isolated Python environment and install the device-service
+requirements:
 
 ```sh
+python -m venv .venv
+.venv/bin/python -m pip install -r requirements-device.txt
 npm ci
-npm start
 ```
+
+On Windows, activate `.venv\Scripts\activate` before `npm start`. On Linux or macOS, run:
+
+```sh
+ATTENDANCE_PYTHON=.venv/bin/python npm start
+```
+
+The first administrator setup in **Fingerprint devices** asks you to select a Firebase
+service-account JSON file. The desktop app stores only its local path in its user data
+directory; the file is not copied into the installer, sent to GitHub, or included in the
+repository. Device communication keys are encrypted using the operating system's
+Electron secure storage. Devices must be reachable from the Windows computer over the
+local network and use a ZK-compatible protocol supported by `pyzk`.
+
+**Sync users** discovers users on the selected device and compares their device IDs with
+existing Firestore `employeeId` values. For unmatched device users, choose **Create
+account** and enter a temporary password. This creates a Firebase Authentication login
+using the device ID as the default username and a matching employee profile; the account
+is marked to require a password change at first sign-in. It does not silently create
+accounts or invent passwords. **Fetch and sync records** offers today, the last 7 days,
+the last 30 days, or a custom date range, then uploads records that match existing
+employee IDs.
 
 Run the calculation tests with:
 
@@ -74,12 +103,12 @@ the browser app, both company logo assets, and its required scripts. It does not
 sync script, tests, or repository documentation. It deploys on pushes to `main`; pull
 requests run the tests without deploying.
 
-The same workflow also builds a Windows x64 installer on a Windows GitHub Actions runner.
-Download it from the **attendance-windows-installer** artifact on a successful workflow
-run. The installer is currently unsigned, so Windows may show a SmartScreen warning.
-GitHub can build the installer, but it cannot connect from its hosted runner to fingerprint
-devices on your local network. The existing `sync.py` remains a separate local sync tool;
-the desktop shell does not yet provide device setup or sync controls.
+The same workflow also bundles the local Python device service and builds a Windows x64
+installer on a Windows GitHub Actions runner. Download it from the
+**attendance-windows-installer** artifact on a successful workflow run. The installer is
+currently unsigned, so Windows may show a SmartScreen warning. GitHub can build the app,
+but the installed desktop app—not the hosted runner—connects to fingerprint devices on
+your local network.
 
 In the repository's **Settings → Pages**, select **GitHub Actions** as the build and
 deployment source. After that, pushes to `main` (or a manual run from the Actions tab)

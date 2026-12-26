@@ -650,6 +650,39 @@
     .summary-detail-heading h2 { margin: 0; font-size: 18px; }
     .summary-detail .table-card { margin: 0; }
     .summary-time-entry { display: block; padding-block: 2px; white-space: normal; }
+    .device-credential, .device-card-heading, .device-actions, .device-layout, .device-fetch, .device-dialog .device-actions {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+    }
+    .device-credential { padding: 20px 22px; }
+    .device-credential h2, .device-dialog h2 { margin: 0 0 5px; font-size: 18px; }
+    .device-credential p, .device-card-heading p, .device-dialog p { margin: 0 0 10px; color: var(--muted); font-size: 13px; }
+    .device-layout { align-items: start; }
+    .device-layout > div { min-width: 0; flex: 1 1 0; }
+    .device-form { align-items: end; }
+    .device-list { display: grid; gap: 12px; }
+    .device-card { padding: 17px; }
+    .device-card h3 { margin: 0 0 4px; font-size: 16px; }
+    .device-card-heading { align-items: flex-start; margin-bottom: 13px; }
+    .device-actions { justify-content: flex-start; flex-wrap: wrap; }
+    .device-fetch { justify-content: flex-start; flex-wrap: wrap; padding: 20px; }
+    .device-fetch .field { flex: 1 1 170px; }
+    .device-message { margin-bottom: 18px; }
+    .dialog-backdrop {
+      position: fixed;
+      z-index: 20;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      padding: 20px;
+      background: rgb(13 26 29 / 42%);
+      backdrop-filter: blur(4px);
+    }
+    .device-dialog { display: grid; width: min(460px, 100%); gap: 13px; padding: 24px; }
+    .device-dialog .field { min-width: 0; }
+    .device-dialog input { width: 100%; }
     .tone-delay { --tone: #b55b1c; --wash: #fff4e8; --edge: #f0d1b5; }
     .tone-missed { --tone: #b63b50; --wash: #fff0f2; --edge: #efc8cf; }
     .tone-excused { --tone: #2874a5; --wash: #eff7fc; --edge: #c8e0ed; }
@@ -860,6 +893,11 @@
       .filterbar .employee-filter, .filterbar .date-filter { flex-basis: 100%; }
       .filter-actions { display: grid; grid-template-columns: 1fr; }
       .filterbar .badge { align-self: start; }
+      .device-credential, .device-card-heading { align-items: flex-start; flex-direction: column; }
+      .device-layout { align-items: stretch; flex-direction: column; }
+      .device-layout > div { width: 100%; }
+      .device-credential { padding: 16px; }
+      .device-fetch .field, .device-fetch button { flex-basis: 100%; width: 100%; }
       .stats { gap: 9px; }
       .stat { min-height: 98px; padding: 13px; }
       .stat-label { font-size: 11px; }

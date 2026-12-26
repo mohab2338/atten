@@ -19,7 +19,14 @@
       "calc.js",
       "assets/**/*",
       "desktop/main.cjs",
+      "desktop/preload.cjs",
       "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "desktop/bin/device-bridge.exe",
+        "to": "device-bridge.exe"
+      }
     ],
     "directories": {
       "output": "dist"
