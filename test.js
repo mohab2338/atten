@@ -1,5 +1,5 @@
 const assert = require('assert');
-const { applyForgotPunchPolicy, applyPenaltyExclusion, calcDay, cycleOf, dedupe, salaryDeductionDays, shiftMonths, toMin } = require('./calc.js');
+const { applyForgotPunchPolicy, applyOvertimeOffsets, applyPenaltyExclusion, calcDay, cycleOf, dedupe, salaryDeductionBreakdown, salaryDeductionDays, shiftMonths, toMin } = require('./calc.js');
 const day = (t, e = [], d, overtimeDecision) => calcDay('2026-12-24', t.map(toMin), e, [], d, overtimeDecision);
 assert.deepStrictEqual(cycleOf('2026-12-25'), ['2026-12-25', '2027-01-24']);
 assert.deepStrictEqual(cycleOf('2027-01-24'), ['2026-12-25', '2027-01-24']);
@@ -14,18 +14,85 @@ assert.strictEqual(day(['09:15', '16:29']).delay, 1);
 assert.strictEqual(day(['09:30', '16:15']).delay, 30);
 assert.strictEqual(day(['09:00'], [], 'reject').missed, 0);
 assert.strictEqual(calcDay('2026-12-26', [toMin('09:00')], [], [], undefined).forgotPunch, false);
+const situation = { type: 'situation', from: '09:15', to: '09:25' };
+const overtime = { type: 'overtime', from: '17:00', to: '17:30' };
+const offsetDay = applyOvertimeOffsets([day(['09:30', '17:30'], [situation, overtime])])[0];
+assert.strictEqual(offsetDay.excused, 10);
+assert.strictEqual(offsetDay.overtimeAvailable, 30);
+assert.strictEqual(offsetDay.overtime, 5);
+assert.strictEqual(offsetDay.delay, 0);
+const rejectedSituation = applyOvertimeOffsets([day(['09:30', '17:30'], [situation, overtime], 'reject')])[0];
+assert.strictEqual(rejectedSituation.excused, 0);
+assert.strictEqual(rejectedSituation.overtime, 15);
+assert.strictEqual(rejectedSituation.delay, 0);
+const rejectedOvertime = applyOvertimeOffsets([calcDay('2026-12-24', ['09:30', '17:30'].map(toMin),
+  [situation, overtime], [], undefined, 'reject')])[0];
+assert.strictEqual(rejectedOvertime.excused, 10);
+assert.strictEqual(rejectedOvertime.overtime, 0);
+assert.strictEqual(rejectedOvertime.delay, 5);
+const rejectedBoth = applyOvertimeOffsets([calcDay('2026-12-24', ['09:30', '17:30'].map(toMin),
+  [situation, overtime], [], 'reject', 'reject')])[0];
+assert.strictEqual(rejectedBoth.excused, 0);
+assert.strictEqual(rejectedBoth.overtime, 0);
+assert.strictEqual(rejectedBoth.delay, 15);
 const s = [{ type: 'situation', from: '09:00', to: '10:00' }];
 assert.strictEqual(day(['10:00', '17:00'], s).excused, 45);
 assert.strictEqual(day(['10:00', '17:00'], s, 'reject').delay, 45);
 assert.strictEqual(day([]).missed, 1);
 assert.strictEqual(day([], [], 'approve').missed, 0);
-assert.strictEqual(day(['09:00', '18:30'], [{ type: 'overtime', from: '17:00', to: '19:00' }]).overtime, 90);
-assert.strictEqual(day(['09:00', '18:30'], [{ type: 'overtime', from: '17:00', to: '19:00' }], undefined, 'reject').overtime, 0);
+const unusedOvertime = applyOvertimeOffsets([
+  day(['09:00', '18:30'], [{ type: 'overtime', from: '17:00', to: '19:00' }])
+])[0];
+assert.strictEqual(unusedOvertime.overtimeAvailable, 90);
+assert.strictEqual(unusedOvertime.overtime, 0);
+const cycleOffsets = applyOvertimeOffsets([
+  calcDay('2026-12-21', ['09:30', '17:00'].map(toMin), [situation], []),
+  calcDay('2026-12-22', ['09:00', '17:10'].map(toMin),
+    [{ type: 'overtime', from: '17:00', to: '17:10' }], [])
+]);
+assert.strictEqual(cycleOffsets[0].delay, 0);
+assert.strictEqual(cycleOffsets[0].overtimeOffset, 5);
+assert.strictEqual(cycleOffsets[1].overtime, 5);
+assert.strictEqual(cycleOffsets[1].overtimeAvailable, 10);
+const rejectedCycleOvertime = applyOvertimeOffsets([
+  calcDay('2026-12-21', ['09:30', '17:00'].map(toMin), [situation], []),
+  calcDay('2026-12-22', ['09:00', '17:10'].map(toMin),
+    [{ type: 'overtime', from: '17:00', to: '17:10' }], [], undefined, 'reject')
+]);
+assert.strictEqual(rejectedCycleOvertime[0].delay, 5);
+assert.strictEqual(rejectedCycleOvertime[1].overtime, 0);
+const isolatedCycleOffsets = applyOvertimeOffsets([
+  calcDay('2027-01-21', ['09:30', '17:00'].map(toMin), [], []),
+  calcDay('2027-01-25', ['09:00', '17:30'].map(toMin),
+    [{ type: 'overtime', from: '17:00', to: '17:30' }], [])
+]);
+assert.strictEqual(isolatedCycleOffsets[0].delay, 15);
+assert.strictEqual(isolatedCycleOffsets[1].overtime, 0);
+const fullDayExcuse = day([], [{ type: 'situation', from: '09:15', to: '16:30' }]);
+assert.strictEqual(fullDayExcuse.missed, 0);
+assert.strictEqual(fullDayExcuse.excused, 435);
+const partialDayExcuse = day([], [{ type: 'situation', from: '09:15', to: '10:00' }]);
+assert.strictEqual(partialDayExcuse.missed, 1);
+assert.strictEqual(partialDayExcuse.excused, 45);
+const overtimeOnMissedDay = applyOvertimeOffsets([calcDay('2026-12-24', [],
+  [{ type: 'situation', from: '09:15', to: '10:00' }, overtime], [])])[0];
+assert.strictEqual(overtimeOnMissedDay.missed, 1);
+assert.strictEqual(overtimeOnMissedDay.overtime, 0);
+const rejectedFullDayExcuse = day([], [{ type: 'situation', from: '09:15', to: '16:30' }], 'reject');
+assert.strictEqual(rejectedFullDayExcuse.missed, 1);
+assert.strictEqual(rejectedFullDayExcuse.excused, 0);
 assert.strictEqual(salaryDeductionDays(0), 0);
 assert.strictEqual(salaryDeductionDays(1), 0.25);
 assert.strictEqual(salaryDeductionDays(15), 0.25);
 assert.strictEqual(salaryDeductionDays(16), 0.5);
 assert.strictEqual(salaryDeductionDays(30), 0.5);
+assert.deepStrictEqual(salaryDeductionBreakdown([
+  { delay: 15, missed: 1, forgottenPunchDeduction: 0.5 },
+  { delay: 1, missed: 0, forgottenPunchDeduction: 0 }
+]), {
+  delayMinutes: 16, delayDays: 0.5, forgottenPunchDays: 0.5,
+  missedDays: 1, totalDays: 2
+});
 const forgottenPunches = applyForgotPunchPolicy([
   { date: '2026-12-24', cycleStart: '2026-11-25', forgotPunch: true },
   { date: '2026-12-26', cycleStart: '2026-12-25', forgotPunch: false, missed: 1 },
@@ -44,7 +111,7 @@ assert.strictEqual(forgottenPunches[4].forgotPunchOrdinal, 0);
 assert.strictEqual(forgottenPunches[5].forgottenPunchDeduction, 0.5);
 const excludedDay = applyPenaltyExclusion({
   date: '2026-12-27', in: toMin('09:30'), out: toMin('16:00'), delay: 45,
-  missed: 0, forgottenPunchDeduction: 0.5, excused: 15, overtime: 30,
+  missed: 1, forgottenPunchDeduction: 0.5, excused: 15, overtime: 30,
   excludedPenalty: true, punches: ['09:30', '16:00']
 });
 assert.strictEqual(excludedDay.delay, 0);

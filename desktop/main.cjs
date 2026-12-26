@@ -1,5 +1,6 @@
 const { app, BrowserWindow, dialog, ipcMain, safeStorage } = require('electron');
 const nodemailer = require('nodemailer');
+const { salaryDeductionBreakdown } = require('../calc.js');
 const { spawn } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -111,7 +112,8 @@ function validateEmailReport(input) {
       || !Array.isArray(row.situations) || !Array.isArray(row.overtimeEntries)) {
       throw new Error('The attendance report contains an invalid daily record.');
     }
-    ['delayMinutes', 'missedDays', 'forgottenPunchDeduction', 'excusedMinutes', 'overtimeMinutes'].forEach(key => {
+    ['delayMinutes', 'missedDays', 'forgottenPunchDeduction', 'excusedMinutes',
+      'overtimeMinutes', 'overtimeOffsetMinutes'].forEach(key => {
       if (!Number.isFinite(row[key]) || row[key] < 0 || row[key] > 1440) {
         throw new Error('The attendance report contains an invalid calculated value.');
       }
@@ -142,6 +144,7 @@ function validateEmailReport(input) {
       forgottenPunchDeduction: row.forgottenPunchDeduction,
       excludedPenalty: Boolean(row.excludedPenalty),
       excusedMinutes: row.excusedMinutes, overtimeMinutes: row.overtimeMinutes,
+      overtimeOffsetMinutes: row.overtimeOffsetMinutes,
       situations: validateEntries(row.situations),
       overtimeEntries: validateEntries(row.overtimeEntries),
       attendanceDecision: String(row.attendanceDecision ?? '').slice(0, 20),
@@ -149,15 +152,20 @@ function validateEmailReport(input) {
       evaluationStatus: String(row.evaluationStatus ?? '').slice(0, 20)
     };
   });
-  const delayMinutes = rows.reduce((sum, row) => sum + row.delayMinutes, 0);
+  const deductions = salaryDeductionBreakdown(rows.map(row => ({
+    delay: row.delayMinutes,
+    forgottenPunchDeduction: row.forgottenPunchDeduction,
+    missed: row.missedDays
+  })));
   const summary = {
     expectedWorkdays: rows.filter(row => row.expectedWorkday).length,
     daysWithPunchRecords: rows.filter(row => row.punches.length > 0).length,
-    delayDeductionDays: Math.ceil(delayMinutes / 15) * 0.25,
-    forgottenPunchDeductionDays: rows.reduce((sum, row) => sum + row.forgottenPunchDeduction, 0),
-    missedDays: rows.reduce((sum, row) => sum + row.missedDays, 0)
+    delayDeductionDays: deductions.delayDays,
+    forgottenPunchDeductionDays: deductions.forgottenPunchDays,
+    missedDays: deductions.missedDays,
+    missedDayDeductionDays: deductions.missedDays,
+    totalDeductionDays: deductions.totalDays
   };
-  summary.totalDeductionDays = summary.delayDeductionDays + summary.forgottenPunchDeductionDays;
   return { employeeUid: input.employeeUid, employeeName, employeeId, from: input.from, to: input.to, rows, summary };
 }
 function attendanceEmailHtml(report) {
@@ -178,18 +186,19 @@ function attendanceEmailHtml(report) {
       escapedHtml(row.date), escapedHtml(row.weekday), punches, formatMinutes(row.delayMinutes),
       punchStatus, details(row.situations), formatMinutes(row.excusedMinutes),
       details(row.overtimeEntries), formatMinutes(row.overtimeMinutes),
-      `Attendance: ${decision(row.attendanceDecision)}<br>Overtime: ${decision(row.overtimeDecision)}`
+      formatMinutes(row.overtimeOffsetMinutes),
+      `Attendance: ${decision(row.attendanceDecision)}<br>Overtime used in cycle: ${formatMinutes(row.overtimeMinutes)} (${decision(row.overtimeDecision)})`
     ].map(cell).join('')}</tr>`;
   }).join('');
   return `<!doctype html><html><body style="font-family:Arial,sans-serif;color:#253746">
     <h2>Attendance report — ${escapedHtml(report.employeeName)}</h2>
     <p>Employee ID: <strong>${escapedHtml(report.employeeId)}</strong><br>Period: ${escapedHtml(report.from)} – ${escapedHtml(report.to)}</p>
-    <p>Expected workdays: <strong>${report.summary.expectedWorkdays}</strong> · Days with punch records: <strong>${report.summary.daysWithPunchRecords}</strong> · Missed days (separate): <strong>${report.summary.missedDays}</strong><br>
-      Delay deduction: ${report.summary.delayDeductionDays.toFixed(2)} days · Forgotten-punch deduction: ${report.summary.forgottenPunchDeductionDays.toFixed(2)} days · <strong>Total deduction: ${report.summary.totalDeductionDays.toFixed(2)} days</strong></p>
+    <p>Expected workdays: <strong>${report.summary.expectedWorkdays}</strong> · Days with punch records: <strong>${report.summary.daysWithPunchRecords}</strong><br>
+      Delay deduction: ${report.summary.delayDeductionDays.toFixed(2)} days · Forgotten-punch deduction: ${report.summary.forgottenPunchDeductionDays.toFixed(2)} days · Missed-day deduction: ${report.summary.missedDayDeductionDays.toFixed(2)} days · <strong>Total deduction: ${report.summary.totalDeductionDays.toFixed(2)} days</strong></p>
     <table style="border-collapse:collapse;width:100%;font-size:13px">
-      <thead><tr style="background:#edf5f4">${['Date', 'Weekday', 'Device punches', 'Delay', 'Missed / incomplete', 'Situations', 'Excused', 'Overtime entries', 'Credited overtime', 'Manager decisions']
+      <thead><tr style="background:#edf5f4">${['Date', 'Weekday', 'Device punches', 'Net delay', 'Missed / incomplete', 'Situations', 'Excused', 'Overtime entries', 'Overtime used in cycle', 'Cycle overtime offset applied to this day', 'Manager decisions']
     .map(title => `<th style="padding:9px;border:1px solid #dce5e5;text-align:left">${title}</th>`).join('')}</tr></thead>
-      <tbody>${rows || '<tr><td colspan="10" style="padding:12px">No attendance records were available for this period.</td></tr>'}</tbody>
+      <tbody>${rows || '<tr><td colspan="11" style="padding:12px">No attendance records were available for this period.</td></tr>'}</tbody>
     </table>
   </body></html>`;
 }
@@ -208,10 +217,11 @@ function attendanceEmailText(report) {
     `Situations: ${entryText(row.situations)}`,
     `Excused: ${formatMinutes(row.excusedMinutes)}`,
     `Overtime entries: ${entryText(row.overtimeEntries)}`,
-    `Credited overtime: ${formatMinutes(row.overtimeMinutes)}`,
+    `Overtime used in cycle: ${formatMinutes(row.overtimeMinutes)}`,
+    `Cycle overtime offset applied to this day: ${formatMinutes(row.overtimeOffsetMinutes)}`,
     `Manager decisions: attendance ${decision(row.attendanceDecision)}, overtime ${decision(row.overtimeDecision)}`
   ].join('\n')).join('\n\n');
-  return `Attendance report for ${report.employeeName} (ID ${report.employeeId})\nPeriod: ${report.from} through ${report.to}\nExpected workdays: ${report.summary.expectedWorkdays}; days with punch records: ${report.summary.daysWithPunchRecords}; missed days (separate): ${report.summary.missedDays}\nDelay deduction: ${report.summary.delayDeductionDays.toFixed(2)} day(s); forgotten-punch deduction: ${report.summary.forgottenPunchDeductionDays.toFixed(2)} day(s); total deduction: ${report.summary.totalDeductionDays.toFixed(2)} day(s). Missed days are not included in this total.\n\n${rows || 'No attendance records were available for this period.'}`;
+  return `Attendance report for ${report.employeeName} (ID ${report.employeeId})\nPeriod: ${report.from} through ${report.to}\nExpected workdays: ${report.summary.expectedWorkdays}; days with punch records: ${report.summary.daysWithPunchRecords}\nDelay deduction: ${report.summary.delayDeductionDays.toFixed(2)} day(s); forgotten-punch deduction: ${report.summary.forgottenPunchDeductionDays.toFixed(2)} day(s); missed-day deduction: ${report.summary.missedDayDeductionDays.toFixed(2)} day(s); total deduction: ${report.summary.totalDeductionDays.toFixed(2)} day(s)\n\n${rows || 'No attendance records were available for this period.'}`;
 }
 function encryptCommKey(value) {
   if (!value || value === '0') return '';

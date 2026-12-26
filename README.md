@@ -23,14 +23,22 @@ Firestore for accounts and data, and exports attendance reports to Excel.
 - **Attendance calculations** combine punches, deduplicate punches within 60 minutes,
   count delay minutes only after 09:15 and early-leaving minutes only before 16:30,
   treat Friday and Saturday as days off, and use cycles from the 25th through the 24th.
-  The admin report can calculate salary deductions for all employees: each started
-  15-minute block of accumulated delay equals a quarter day. The first scheduled day
-  with exactly one punch in each 25th–24th cycle is forgiven; later one-punch days add
-  half a day each. A day with no punches remains a full missed day and does not consume
-  the incomplete-punch allowance. The salary view lists delay and forgotten-punch deductions
-  in its total and shows full missed-day counts separately, preserving the existing
-  missed-day treatment. Managers' approved incomplete-punch requests and admin penalty
-  exclusions waive that incomplete-punch deduction.
+  Situation entries immediately excuse only the overlapping delay minutes. Verified
+  overtime minutes are pooled across the 25th–24th cycle and then offset the remaining
+  delay minute-for-minute; excess overtime does not earn a separate credit or carry to
+  another cycle. Situation excuses take priority over overtime offsets. Manager
+  rejection of a situation or overtime request restores the related delay, and admin
+  penalty exclusions can remove it. Cycle overtime is applied to the earliest remaining
+  delay minutes first.
+  The admin report calculates salary deductions for all employees: each started
+  15-minute block of net delay equals a quarter day. The first scheduled day with exactly
+  one punch in each 25th–24th cycle is forgiven; later one-punch days add half a day
+  each. A day with no punches is a full missed day unless a situation covers the full
+  penalty window, the manager approves the attendance, or an admin excludes that day.
+  Overtime never cancels a missed day. Each remaining missed day is a separate one-day
+  deduction. The deduction table shows delay, forgotten-punch, and missed-day deductions
+  separately and includes all three in its total. Manager approval of an incomplete-punch
+  request or an admin penalty exclusion waives its half-day deduction.
 - **Manager evaluations** notify managers in the app when the administrator starts a
   review. Managers make separate attendance/situation and overtime decisions, which
   employees can see in their daily attendance table. Initial reviews close at 5:00 PM

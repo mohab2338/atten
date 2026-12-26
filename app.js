@@ -156,13 +156,15 @@ function report(id, a = from, b = to) {
       ev?.status === 'submitted' ? decisions.attendance : undefined,
       ev?.status === 'submitted' ? decisions.overtime : undefined);
     return date === TODAY
-      ? { ...result, delay: 0, excused: 0, missed: 0, overtime: 0, review: false, currentDay: true, decisions }
+      ? { ...result, delay: 0, excused: 0, missed: 0, overtime: 0, overtimeOffset: 0, overtimeAvailable: 0,
+        review: false, currentDay: true, decisions }
       : { ...result, decisions, cycleStart, attendanceDecision: decisions.attendance, excludedPenalty: excludedDates.has(date) };
   });
   const policyRows = allRows.map(row => ({ ...row, cycleStart: cycleOf(row.date)[0],
     attendanceDecision: row.attendanceDecision || row.decisions?.attendance,
     excludedPenalty: row.excludedPenalty || excludedDates.has(row.date) }));
-  return applyForgotPunchPolicy(policyRows).filter(row => row.date >= a).map(applyPenaltyExclusion);
+  const adjustedRows = applyForgotPunchPolicy(policyRows).map(applyPenaltyExclusion);
+  return applyOvertimeOffsets(adjustedRows).filter(row => row.date >= a);
 }
 const total = (rows, k) => rows.reduce((s, r) => s + r[k], 0);
 const pageHeading = (title, description) => `<div class="page-heading"><div><h1>${title}</h1><p>${description}</p></div></div>`;
@@ -194,13 +196,15 @@ const summaryDetails = (kind, rows, id) => {
       return [esc(r.date), esc(weekday(r.date)), times, `<span class="badge tone-excused">${hm(r.excused)}</span>`];
     });
   } else if (kind === 'overtime') {
-    head = ['Date', 'Weekday', 'Overtime entries', 'Credited overtime'];
-    body = matching.map(r => {
+    head = ['Date', 'Weekday', 'Overtime entries', 'Overtime used in cycle', 'Cycle overtime offset applied to this day'];
+    body = rows.filter(r => r.overtime > 0 || r.overtimeOffset > 0).map(r => {
       const entries = dayEntries(r.date, 'overtime');
       const times = entries.length
         ? entries.map(e => `<span class="summary-time-entry">${esc(e.from)}–${esc(e.to)}${e.note ? ` · ${esc(e.note)}` : ''}</span>`).join('')
         : '<span class="muted">No overtime entry found.</span>';
-      return [esc(r.date), esc(weekday(r.date)), times, `<span class="badge tone-overtime">${hm(r.overtime)}</span>`];
+      return [esc(r.date), esc(weekday(r.date)), times,
+        `<span class="badge tone-overtime">${hm(r.overtime)}</span>`,
+        `<span class="badge tone-delay">${hm(r.overtimeOffset)}</span>`];
     });
   } else {
     head = ['Date', 'Weekday', 'Expected workday', 'Punch records', 'Status'];
@@ -214,7 +218,7 @@ const summaryDetails = (kind, rows, id) => {
     });
   }
   const titles = { delay: 'Delay details', missed: 'Missed-day details', excused: 'Excused-time details',
-    overtime: 'Overtime details', attendance: 'Expected and recorded attendance days' };
+    overtime: 'Overtime used to offset cycle delays', attendance: 'Expected and recorded attendance days' };
   return `<section class="card summary-detail" id="summary-details" aria-live="polite">
     <div class="summary-detail-heading"><h2>${titles[kind]}</h2><button type="button" class="alt small" data-close-summary aria-label="Close details">Close</button></div>
     ${table(head, body)}
@@ -227,7 +231,7 @@ const summary = (rows, id) => {
     ['delay', 'Delay', hm(total(rows, 'delay')), 'tone-delay'],
     ['missed', 'Missed days', String(total(rows, 'missed')), 'tone-missed'],
     ['excused', 'Excused time', hm(total(rows, 'excused')), 'tone-excused'],
-    ['overtime', 'Overtime', hm(total(rows, 'overtime')), 'tone-overtime'],
+    ['overtime', 'Overtime used in cycle', hm(total(rows, 'overtime')), 'tone-overtime'],
     ['attendance', 'Attendance days · recorded / expected', `${recorded} / ${expected}`, 'tone-attendance']
   ];
   return `<div class="stats">${cards.map(([kind, label, value, tone]) =>
@@ -259,13 +263,14 @@ const cells = r => ({ Date: r.date, Weekday: weekday(r.date), In: clock(r.in), O
   'Forgotten punch': r.forgotPunch ? r.forgotPunchAllowance ? 'Monthly allowance' : 'Half-day penalty' : '',
   'Forgotten-punch deduction (days)': r.forgottenPunchDeduction,
   'Penalty excluded by admin': r.excludedPenalty ? 'Yes' : 'No',
-  Excused: hm(r.excused), Overtime: hm(r.overtime),
+  Excused: hm(r.excused), 'Overtime used in cycle': hm(r.overtime),
+  'Cycle overtime offset applied to this day': hm(r.overtimeOffset),
   Status: r.off ? 'Day off' : r.incomplete ? 'Incomplete' : '' });
 const dayTable = (id, rows) => {
   const canExclude = me?.role === 'admin' && view === 'Reports';
   const head = [...(canExclude && selectionMode ? ['Select'] : []), 'Date', 'Weekday', 'Device punches',
     'Delay', 'Missed day / punch', 'Situation / description', 'Excused', 'Overtime / description',
-    'Credited overtime', 'Manager decisions'];
+    'Overtime used in cycle', 'Cycle overtime offset applied to this day', 'Manager decisions'];
   const body = rows.map(r => {
     const evaluation = db.evals[evalKey(id, r.date)];
     const dayDecisions = decisionsFor(evaluation, r.date);
@@ -276,7 +281,7 @@ const dayTable = (id, rows) => {
     const punches = db.punches.filter(p => p.id === id && p.date === r.date)
       .sort((a, b) => a.time.localeCompare(b.time));
     const tone = r.missed ? 'tone-missed' : r.delay ? 'tone-delay'
-      : r.excused ? 'tone-excused' : r.overtime ? 'tone-overtime' : '';
+      : r.excused ? 'tone-excused' : r.overtime || r.overtimeOffset ? 'tone-overtime' : '';
     const decisionStatus = decision => evaluation?.status === 'open' ? '<span class="badge neutral">Pending review</span>'
       : evaluation?.status === 'submitted' ? `<span class="badge ${decision === 'approve' ? 'approved' : decision === 'reject' ? 'rejected' : 'neutral'}">${decision === 'approve' ? 'Approved' : decision === 'reject' ? 'Rejected' : 'Not reviewed'}</span>`
       : '';
@@ -298,9 +303,11 @@ const dayTable = (id, rows) => {
       : r.forgotPunch
         ? `<span class="badge ${r.forgotPunchAllowance ? 'approved' : 'tone-missed'}">${r.forgotPunchAllowance ? 'Forgotten punch · monthly allowance' : 'Forgotten punch · ½ day'}</span>${decisionStatus(dayDecisions.attendance)}`
       : r.missed
-      ? `<span class="badge tone-missed">Missed</span>${decisionStatus(dayDecisions.attendance)}`
+      ? `<span class="badge tone-missed">Missed · 1 day</span>${decisionStatus(dayDecisions.attendance)}`
       : r.in === undefined && !r.off && dayDecisions.attendance === 'approve'
         ? '<span class="badge tone-excused">Missed · Approved</span>'
+      : r.in === undefined && !r.off && r.excused > 0
+        ? `<span class="badge tone-excused">Absence excused${evaluation?.status === 'open' ? ' · Pending review' : ''}</span>${decisionStatus(dayDecisions.attendance)}`
       : '—';
     return {
       className: `ledger-row ${tone} ${selectedDays.has(r.date) ? 'selected-ledger-row' : ''}`,
@@ -318,6 +325,7 @@ const dayTable = (id, rows) => {
         r.excused ? `<span class="badge tone-excused">${hm(r.excused)}</span>` : '—',
         entryDetails(overtime, '—', dayDecisions.overtime),
         r.overtime ? `<span class="badge tone-overtime">${hm(r.overtime)}</span>` : '—',
+        r.overtimeOffset ? `<span class="badge tone-delay">${hm(r.overtimeOffset)}</span>` : '—',
         decisions
       ]
     };
@@ -332,19 +340,15 @@ const dayTable = (id, rows) => {
   return selectionTools + table(head, body);
 };
 const salaryDeductions = () => `<section class="salary-deductions">
-  <div class="report-section-heading"><div><h2 class="section-heading">Salary deductions</h2><p class="muted">Every started 15 minutes of delay equals ¼ day. Later incomplete-punch days equal ½ day; the first incomplete-punch day in each 25th–24th cycle is forgiven. Full missed days are listed separately.</p></div></div>
-  ${table(['Employee', 'Expected workdays', 'Days with punches', 'Delay deduction', 'Forgotten-punch deduction', 'Missed days (separate)', 'Total deduction'], staff().map(employee => {
+  <div class="report-section-heading"><div><h2 class="section-heading">Salary deductions</h2><p class="muted">Every started 15 minutes of net delay equals ¼ day after situation excuses and verified overtime offsets. Later incomplete-punch days equal ½ day; the first incomplete-punch day in each 25th–24th cycle is forgiven. Each missed day deducts one full day.</p></div></div>
+  ${table(['Employee', 'Expected workdays', 'Days with punches', 'Delay deduction (days)', 'Forgotten-punch deduction (days)', 'Missed-day deduction (days)', 'Total deduction (days)'], staff().map(employee => {
     const rows = report(employee.id);
-    const delayMinutes = total(rows, 'delay');
-    const delayDeduction = salaryDeductionDays(delayMinutes);
-    const forgottenDeduction = total(rows, 'forgottenPunchDeduction');
-    const missedDays = total(rows, 'missed');
-    const totalDeduction = delayDeduction + forgottenDeduction;
+    const deductions = salaryDeductionBreakdown(rows);
     const expected = rows.filter(row => !row.off).length;
     const recorded = rows.filter(row => db.punches.some(punch => punch.id === employee.id && punch.date === row.date)).length;
-    return [esc(employee.name), String(expected), String(recorded), `${delayDeduction.toFixed(2)} day(s)`,
-      `${forgottenDeduction.toFixed(2)} day(s)`, String(missedDays),
-      `<span class="badge ${totalDeduction ? 'tone-delay' : 'neutral'}">${totalDeduction.toFixed(2)} day${totalDeduction === 1 ? '' : 's'}</span>`];
+    return [esc(employee.name), String(expected), String(recorded), deductions.delayDays.toFixed(2),
+      deductions.forgottenPunchDays.toFixed(2), deductions.missedDays.toFixed(2),
+      `<span class="badge ${deductions.totalDays ? 'tone-delay' : 'neutral'}">${deductions.totalDays.toFixed(2)} day${deductions.totalDays === 1 ? '' : 's'}</span>`];
   }))}
 </section>`;
 const range = () => `<div class="range-row">
@@ -528,14 +532,14 @@ const views = {
       <div class="field"><label for="b">TO</label><input type="time" id="b" value="10:00"></div>
       <div class="field grow"><label for="note">NOTE</label><input id="note" placeholder="What happened and why?"></div>
       <button data-do="add">Save entry</button></div>
-      <p class="notice">Situations are included in attendance calculations. Overtime is counted only when supported by recorded punches.</p>
+      <p class="notice">Situation entries immediately excuse overlapping delay minutes. Verified overtime is pooled within the 25th–24th cycle and offsets remaining delay minute-for-minute; it is not a separate credit. Overtime must be supported by recorded punches. Manager rejection restores the canceled delay.</p>
       <h2 class="section-heading">Recent entries</h2>${entriesTable(userEntries(me.id).slice(0, 10), true)}`,
   'My time': () => pageHeading('My attendance', 'Review your recorded punches, daily attendance calculations, situations, and overtime.')
     + range() + summary(report(me.id), me.id) + `<h2 class="section-heading">Daily attendance</h2>` + dayTable(me.id, report(me.id))
     + `<h2 class="section-heading">Situations and overtime entered</h2>` + entriesTable(userEntries(me.id, from, to), true),
   'My team': () => pageHeading('My team', 'A summary of attendance and overtime for your team.')
     + managerEvaluationNotice()
-    + range() + `<h2 class="section-heading">Team attendance</h2>` + table(['Employee', 'Delay', 'Missed days', 'Excused', 'Overtime'], team().map(u => {
+    + range() + `<h2 class="section-heading">Team attendance</h2>` + table(['Employee', 'Net delay', 'Missed days', 'Excused', 'Delay offset (overtime)'], team().map(u => {
       const r = report(u.id);
       return [esc(u.name), `<span class="badge tone-delay">${hm(total(r, 'delay'))}</span>`, `<span class="badge tone-missed">${total(r, 'missed')}</span>`,
         `<span class="badge tone-excused">${hm(total(r, 'excused'))}</span>`, `<span class="badge tone-overtime">${hm(total(r, 'overtime'))}</span>`];
@@ -564,9 +568,11 @@ const views = {
             ? list.map(entry => `${esc(entry.from)}–${esc(entry.to)}${entry.note ? ` · ${esc(entry.note)}` : ''}`).join('<br>')
             : '<span class="muted">—</span>';
           const attendanceReason = row.missed
-            ? '<span class="badge tone-missed">Missed day</span>'
-            : row.incomplete ? '<span class="badge neutral">One punch only</span>'
-              : `<span class="badge tone-delay">${hm(row.delay + row.excused)}</span>`;
+            ? '<span class="badge tone-missed">Missed day · 1 day</span>'
+            : row.in === undefined && row.excused
+              ? '<span class="badge tone-excused">Absence excused</span>'
+              : row.incomplete ? '<span class="badge neutral">One punch only</span>'
+                : `<span class="badge tone-delay">Net delay ${hm(row.delay)}</span><span class="ledger-substatus">Excused ${hm(row.excused)} · cycle offset applied ${hm(row.overtimeOffset)}</span>`;
           return [
             esc(row.date), esc(weekday(row.date)), esc(clock(row.in)), esc(clock(row.out)),
             attendanceReason,
@@ -577,7 +583,7 @@ const views = {
           ];
         });
         return `<h3>${esc(person(id)?.name || id)}, cycle from ${esc(start)}</h3>`
-          + table(['Date', 'Weekday', 'In', 'Out', 'Attendance', 'Situations / excuses', 'Attendance decision', 'Overtime requests', 'Overtime decision'], lines)
+          + table(['Date', 'Weekday', 'In', 'Out', 'Attendance and offsets', 'Situations / excuses', 'Attendance decision', 'Overtime requests', 'Overtime decision'], lines)
           + `<div class="toolbar"><button data-do="submit" data-k="${esc(key)}">Submit evaluation</button></div>`;
       }).join('') || '<div class="card empty-state">There are no attendance evaluations waiting for you.</div>');
   },
@@ -666,6 +672,7 @@ const actions = {
         forgottenPunchDeduction: row.forgottenPunchDeduction,
         excludedPenalty: row.excludedPenalty,
         excusedMinutes: row.excused, overtimeMinutes: row.overtime,
+        overtimeOffsetMinutes: row.overtimeOffset,
         situations: formatEntries('situation'), overtimeEntries: formatEntries('overtime'),
         attendanceDecision: decisions.attendance, overtimeDecision: decisions.overtime,
         evaluationStatus: evaluation?.status || ''
