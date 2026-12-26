@@ -1,0 +1,52 @@
+{
+  "name": "attendance-desktop",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Attendance desktop application",
+  "main": "desktop/main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "build:win": "electron-builder --win nsis --x64",
+    "test": "node test.js"
+  },
+  "build": {
+    "appId": "com.attendance.desktop",
+    "productName": "Attendance",
+    "asar": true,
+    "files": [
+      "index.html",
+      "app.js",
+      "calc.js",
+      "assets/**/*",
+      "desktop/main.cjs",
+      "package.json"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "Attendance-Setup-${version}-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  },
+  "overrides": {
+    "tar": "8.0.2"
+  }
+}

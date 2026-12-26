@@ -29,6 +29,29 @@ jobs:
       - name: Run calculation tests
         run: node test.js
 
+  windows-desktop:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install desktop build dependencies
+        run: npm ci
+      - name: Build Windows desktop installer
+        run: npm run build:win
+      - name: Upload Windows installer
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: attendance-windows-installer
+          path: dist/*.exe
+          if-no-files-found: error
+
   build:
     if: github.event_name != 'pull_request'
     needs: test

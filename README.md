@@ -19,6 +19,8 @@ Firestore for accounts and data, and exports attendance reports to Excel.
   cycles from the 25th through the 24th.
 - **Device synchronization** is a separate Python script (`sync.py`) that reads device
   punches and uploads them to Firestore. It is not part of the published website.
+- **Windows desktop app** wraps the attendance web interface in Electron. GitHub Actions
+  builds a Windows installer; the Android app is not included in this build.
 
 The browser app is made up of `index.html`, `app.js`, `calc.js`, and the company logos
 in `assets/`. The login screen alternates between GATEWORX and GateLock; after sign-in,
@@ -52,6 +54,13 @@ python3 -m http.server 8000
 
 Then open <http://localhost:8000>.
 
+To run the Windows desktop shell during development, install Node.js 22 or later and run:
+
+```sh
+npm ci
+npm start
+```
+
 Run the calculation tests with:
 
 ```sh
@@ -64,6 +73,13 @@ The workflow in `.github/workflows/pages.yml` runs the calculation tests and pub
 the browser app, both company logo assets, and its required scripts. It does not publish the Python
 sync script, tests, or repository documentation. It deploys on pushes to `main`; pull
 requests run the tests without deploying.
+
+The same workflow also builds a Windows x64 installer on a Windows GitHub Actions runner.
+Download it from the **attendance-windows-installer** artifact on a successful workflow
+run. The installer is currently unsigned, so Windows may show a SmartScreen warning.
+GitHub can build the installer, but it cannot connect from its hosted runner to fingerprint
+devices on your local network. The existing `sync.py` remains a separate local sync tool;
+the desktop shell does not yet provide device setup or sync controls.
 
 In the repository's **Settings → Pages**, select **GitHub Actions** as the build and
 deployment source. After that, pushes to `main` (or a manual run from the Actions tab)

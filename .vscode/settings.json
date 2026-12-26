@@ -5,6 +5,14 @@
             "matchCommandLine": true
         },
         "git check-ignore": true,
-        "true": true
+        "true": true,
+        "/^npm audit --json \\| node -e \"let s='';process\\.stdin\\.on\\('data',d=>s\\+=d\\)\\.on\\('end',\\(\\)=>\\{const a=JSON\\.parse\\(s\\);console\\.log\\(JSON\\.stringify\\(\\{metadata:a\\.metadata\\.vulnerabilities,packages:Object\\.entries\\(a\\.vulnerabilities\\|\\|\\{\\}\\)\\.map\\(\\(\\[name,v\\]\\)=>\\(\\{name,severity:v\\.severity,fixAvailable:v\\.fixAvailable\\}\\)\\)\\},null,2\\)\\)\\}\\)\"$/": {
+            "approve": true,
+            "matchCommandLine": true
+        },
+        "/^npm ls tar --all && npm audit --json \\| node -e \"let s='';process\\.stdin\\.on\\('data',d=>s\\+=d\\)\\.on\\('end',\\(\\)=>\\{const v=JSON\\.parse\\(s\\)\\.vulnerabilities\\.tar;console\\.log\\(JSON\\.stringify\\(v,null,2\\)\\)\\}\\)\"$/": {
+            "approve": true,
+            "matchCommandLine": true
+        }
     }
 }
