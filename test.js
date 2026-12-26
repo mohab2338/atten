@@ -1,8 +1,10 @@
 const assert = require('assert');
-const { calcDay, cycleOf, dedupe, toMin } = require('./calc.js');
+const { calcDay, cycleOf, dedupe, shiftMonths, toMin } = require('./calc.js');
 const day = (t, e = [], d) => calcDay('2026-12-24', t.map(toMin), e, [], d);
 assert.deepStrictEqual(cycleOf('2026-12-25'), ['2026-12-25', '2027-01-24']);
 assert.deepStrictEqual(cycleOf('2027-01-24'), ['2026-12-25', '2027-01-24']);
+assert.strictEqual(shiftMonths('2026-12-26', -4), '2026-08-26');
+assert.strictEqual(shiftMonths('2026-10-31', 4), '2027-02-28');
 assert.deepStrictEqual(dedupe(['08:55', '09:10', '17:02', '17:20'].map(toMin)), [toMin('08:55'), toMin('17:20')]);
 assert.strictEqual(day(['09:40', '17:00']).delay, 40);
 const s = [{ type: 'situation', from: '09:00', to: '10:00' }];

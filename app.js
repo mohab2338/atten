@@ -1,7 +1,7 @@
 const fb = firebase.initializeApp({ apiKey: 'AIzaSyCo3aa8gG5qZ3m_ayWqKZU1vgg9uNXK-zM', authDomain: 'attendance-2a8f8.firebaseapp.com', projectId: 'attendance-2a8f8', appId: '1:567129329932:web:7f64d6a2033a8f97763929' });
 const auth = fb.auth(), store = fb.firestore();
-const LIVE = '2026-12-25';
 const TODAY = new Date().toLocaleDateString('en-CA');
+const RETENTION_START = shiftMonths(TODAY, -4);
 const normalizeUserName = name => String(name ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
 const GATEWORX_USERS = new Set([
   'Admin', 'Amr', 'shimaa Abbas', 'abdelrahman', 'M@raafat', 'mohamed magdy',
@@ -19,6 +19,28 @@ let deviceSettings = { devices: [], credentialConfigured: false, credentialFileN
 let discoveredDeviceUsers = [], deviceMessage = '', selectedDeviceId = '', editingDeviceId = '', pendingProvision = null;
 let devicePeriod = '7', deviceStart = '', deviceEnd = '';
 const rowsOf = async q => (await q.get()).docs.map(d => ({ ...d.data(), key: d.id }));
+const punchExpired = punch => punch.date < RETENTION_START
+  || (typeof punch.expiresAt?.toMillis === 'function' && punch.expiresAt.toMillis() <= Date.now());
+function uniquePunches(punches) {
+  const groups = new Map();
+  punches.filter(punch => !punchExpired(punch)).forEach(punch => {
+    const key = `${punch.uid}_${punch.date}_${punch.time}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(punch);
+  });
+  return [...groups].map(([key, matches]) => matches.find(punch => punch.key === key) || matches[0]);
+}
+async function cleanPunches(punches) {
+  const unique = uniquePunches(punches);
+  const keep = new Set(unique.map(punch => punch.key));
+  const obsolete = punches.filter(punch => !keep.has(punch.key));
+  for (let index = 0; index < obsolete.length; index += 400) {
+    const batch = store.batch();
+    obsolete.slice(index, index + 400).forEach(punch => batch.delete(store.collection('punches').doc(punch.key)));
+    await batch.commit();
+  }
+  return unique;
+}
 async function load() {
   const uid = auth.currentUser.uid, U = store.collection('users');
   me = { ...(await U.doc(uid).get()).data(), id: uid };
@@ -27,7 +49,9 @@ async function load() {
   users = [me, ...others.filter(u => u.key !== uid).map(u => ({ ...u, id: u.key }))].map(u => ({ ...u, name: u.fullName, manager: u.managerUid }));
   const mine = async c => admin ? rowsOf(store.collection(c))
     : (await Promise.all(users.map(u => rowsOf(store.collection(c).where('uid', '==', u.id))))).flat();
-  const punches = (await mine('punches')).map(p => ({ ...p, id: p.uid }));
+  const punchDocs = await mine('punches');
+  const punches = (admin ? await cleanPunches(punchDocs) : uniquePunches(punchDocs))
+    .map(p => ({ ...p, id: p.uid }));
   const entries = (await mine('entries')).map(e => ({ ...e, id: e.uid, at: e.createdAt?.toMillis() || Date.now() }));
   let evs = [];
   if (admin) evs = await rowsOf(store.collection('evaluations'));
@@ -48,12 +72,15 @@ const team = () => users.filter(u => u.manager === me.id);
 const staff = () => users.filter(u => u.role !== 'admin' && (u.role === 'employee' || u.employeeId));
 const evalKey = (id, date) => id + '_' + cycleOf(date)[0];
 function report(id, a = from, b = to) {
-  return days(a, b).filter(d => d >= LIVE && d < TODAY).map(date => {
+  return days(a, b).filter(d => d >= RETENTION_START && d <= TODAY).map(date => {
     const ev = db.evals[evalKey(id, date)];
-    return calcDay(date,
-      db.punches.filter(p => p.id === id && p.date === date).map(p => toMin(p.time)),
-      db.entries.filter(e => e.id === id && e.date === date && (!ev || e.at <= ev.at)),
-      db.holidays, ev?.status === 'submitted' ? ev.decisions[date] : undefined);
+    const punches = db.punches.filter(p => p.id === id && p.date === date);
+    const entries = db.entries.filter(e => e.id === id && e.date === date && (!ev || e.at <= ev.at));
+    const result = calcDay(date, punches.map(p => toMin(p.time)), entries, db.holidays,
+      ev?.status === 'submitted' ? ev.decisions[date] : undefined);
+    return date === TODAY
+      ? { ...result, delay: 0, excused: 0, missed: 0, overtime: 0, review: false, currentDay: true }
+      : result;
   });
 }
 const total = (rows, k) => rows.reduce((s, r) => s + r[k], 0);
@@ -116,45 +143,111 @@ const summary = (rows, id) => {
 };
 const table = (head, body) => `<div class="card table-card"><div class="table-scroll"><table>
   <thead><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr></thead>
-  <tbody>${body.length ? body.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`).join('')
+  <tbody>${body.length ? body.map(row => {
+    const cells = Array.isArray(row) ? row : row.cells;
+    const className = Array.isArray(row) ? '' : row.className;
+    return `<tr class="${className}">${cells.map(c => `<td>${c}</td>`).join('')}</tr>`;
+  }).join('')
     : `<tr><td class="empty-state" colspan="${head.length}">No records to show for this selection.</td></tr>`}</tbody>
 </table></div></div>`;
 const cells = r => ({ Date: r.date, Day: weekday(r.date), In: clock(r.in), Out: clock(r.out), Notes: r.notes,
   Delay: hm(r.delay), 'Missed day': r.missed, Excused: hm(r.excused), Overtime: hm(r.overtime),
   Status: r.off ? 'Day off' : r.incomplete ? 'Incomplete' : '' });
-const dayTable = (id, rows) => table(Object.keys(cells(rows[0] || { date: from, delay: 0, excused: 0, overtime: 0 })).concat('Decision'),
+const dayTable = (id, rows) => table(
+  ['Date', 'Day', 'Device punches', 'Delay', 'Missed day', 'Situation / description', 'Excused', 'Overtime / description', 'Credited overtime', 'Decision'],
   rows.map(r => {
-    const values = cells(r);
-    const decision = db.evals[evalKey(id, r.date)]?.decisions[r.date] || '';
-    return Object.entries(values).map(([key, value]) => {
-      if (key === 'Notes') {
-        const situation = db.entries.some(e => e.id === id && e.date === r.date && e.type === 'situation');
-        return `${situation ? '<span class="badge tone-excused">Situation</span> ' : ''}<span class="note-text" title="${esc(value)}">${esc(value || '—')}</span>`;
-      }
-      if (key === 'Delay' && r.delay > 0) return `<span class="badge tone-delay">${esc(value)}</span>`;
-      if (key === 'Missed day' && r.missed > 0) return `<span class="badge tone-missed">Missed</span>`;
-      if (key === 'Excused' && r.excused > 0) return `<span class="badge tone-excused">${esc(value)}</span>`;
-      if (key === 'Overtime' && r.overtime > 0) return `<span class="badge tone-overtime">${esc(value)}</span>`;
-      if (key === 'Status' && value) return `<span class="badge neutral">${esc(value)}</span>`;
-      return esc(value || '—');
-    }).concat(decision ? `<span class="badge ${decision === 'approve' ? 'approved' : 'rejected'}">${esc(decision)}</span>` : '—');
-  }));
+    const evaluation = db.evals[evalKey(id, r.date)];
+    const dayEntries = db.entries.filter(e => e.id === id && e.date === r.date
+      && (!evaluation || e.at <= evaluation.at));
+    const situations = dayEntries.filter(e => e.type === 'situation');
+    const overtime = dayEntries.filter(e => e.type === 'overtime');
+    const punches = db.punches.filter(p => p.id === id && p.date === r.date)
+      .sort((a, b) => a.time.localeCompare(b.time));
+    const decision = evaluation?.decisions[r.date] || '';
+    const tone = r.missed ? 'tone-missed' : r.delay ? 'tone-delay'
+      : r.excused ? 'tone-excused' : r.overtime ? 'tone-overtime' : '';
+    const entryDetails = (entries, empty) => entries.length
+      ? entries.map(e => `<span class="ledger-entry"><strong>${esc(e.from)}–${esc(e.to)}</strong>${e.note ? `<span>${esc(e.note)}</span>` : ''}</span>`).join('')
+      : `<span class="muted">${empty}</span>`;
+    const punchDetails = punches.length
+      ? `<span class="punch-count">${punches.length} punch${punches.length === 1 ? '' : 'es'}</span><span class="ledger-times">${punches.map(p => `${esc(p.time)}${p.site ? ` · ${esc(p.site)}` : ''}`).join(', ')}</span>`
+      : '<span class="muted">No device punches</span>';
+    const situationDetails = situations.length
+      ? entryDetails(situations, '')
+      : r.excused ? `<span class="muted">Approved · ${hm(r.excused)}</span>` : '<span class="muted">—</span>';
+    const decisionBadge = decision
+      ? `<span class="badge ${decision === 'approve' ? 'approved' : 'rejected'}">${esc(decision)}</span>` : '—';
+    return {
+      className: `ledger-row ${tone}`,
+      cells: [
+        `<span class="ledger-date">${esc(r.date)}</span>`,
+        `${esc(weekday(r.date))}${r.currentDay ? '<span class="ledger-substatus">Current day · totals finalize tomorrow</span>' : r.off ? '<span class="ledger-substatus">Day off</span>' : r.incomplete ? '<span class="ledger-substatus">Incomplete</span>' : ''}`,
+        punchDetails,
+        r.delay ? `<span class="badge tone-delay">${hm(r.delay)}</span>` : '—',
+        r.missed ? '<span class="badge tone-missed">Missed</span>' : '—',
+        situationDetails,
+        r.excused ? `<span class="badge tone-excused">${hm(r.excused)}</span>` : '—',
+        entryDetails(overtime, '—'),
+        r.overtime ? `<span class="badge tone-overtime">${hm(r.overtime)}</span>` : '—',
+        decisionBadge
+      ]
+    };
+  })
+);
 const range = () => `<div class="range-row">
-  <div class="field"><label for="from">FROM</label><input type="date" id="from" value="${from}"></div>
-  <div class="field"><label for="to">TO</label><input type="date" id="to" value="${to}"></div>
+  <div class="field"><label for="from">FROM</label><input type="date" id="from" min="${RETENTION_START}" value="${from}"></div>
+  <div class="field"><label for="to">TO</label><input type="date" id="to" min="${RETENTION_START}" value="${to}"></div>
 </div>`;
 const deviceAdminToken = async () => {
   if (me?.role !== 'admin' || !auth.currentUser) throw new Error('Sign in as an administrator to manage devices.');
   return auth.currentUser.getIdToken();
 };
+const punchKey = (uid, date, time) => `${uid}_${date}_${time}`;
+async function savePunches(records) {
+  const unique = new Map(records.map(record => [punchKey(record.uid, record.date, record.time), record]));
+  const existing = new Map();
+  db.punches.forEach(punch => {
+    const key = punchKey(punch.id, punch.date, punch.time);
+    if (!existing.has(key)) existing.set(key, []);
+    existing.get(key).push(punch);
+  });
+  const operations = [];
+  unique.forEach((record, key) => {
+    operations.push({
+      ref: store.collection('punches').doc(key),
+      data: {
+        uid: record.uid,
+        employeeId: record.employeeId,
+        site: record.site,
+        date: record.date,
+        time: record.time,
+        expiresAt: firebase.firestore.Timestamp.fromDate(
+          new Date(`${shiftMonths(record.date, 4)}T00:00:00.000Z`)
+        )
+      }
+    });
+    (existing.get(key) || []).filter(punch => punch.key !== key).forEach(punch => {
+      operations.push({ ref: store.collection('punches').doc(punch.key), delete: true });
+    });
+  });
+  for (let index = 0; index < operations.length; index += 400) {
+    const batch = store.batch();
+    operations.slice(index, index + 400).forEach(operation => {
+      if (operation.delete) batch.delete(operation.ref);
+      else batch.set(operation.ref, operation.data);
+    });
+    await batch.commit();
+  }
+  return unique.size;
+}
 const deviceSyncPage = () => {
   if (!window.desktopAPI) return pageHeading('Fingerprint devices', 'Device controls are available in the Windows desktop app.')
     + '<div class="card empty-state">Open the installed desktop application to manage local fingerprint devices.</div>';
   const editing = deviceSettings.devices.find(device => device.id === editingDeviceId);
   const selected = deviceSettings.devices.find(device => device.id === selectedDeviceId) || deviceSettings.devices[0];
   const periodControls = devicePeriod === 'custom'
-    ? `<div class="field"><label for="device-from">FROM</label><input id="device-from" type="date" value="${esc(deviceStart || from)}"></div>
-       <div class="field"><label for="device-to">TO</label><input id="device-to" type="date" value="${esc(deviceEnd || TODAY)}"></div>`
+    ? `<div class="field"><label for="device-from">FROM</label><input id="device-from" type="date" min="${RETENTION_START}" value="${esc(deviceStart || (from < RETENTION_START ? RETENTION_START : from))}"></div>
+       <div class="field"><label for="device-to">TO</label><input id="device-to" type="date" min="${RETENTION_START}" value="${esc(deviceEnd || TODAY)}"></div>`
     : '';
   const status = deviceMessage ? `<div class="notice device-message" role="status">${esc(deviceMessage)}</div>` : '';
   const deviceRows = deviceSettings.devices.length ? deviceSettings.devices.map(device =>
@@ -232,7 +325,7 @@ const views = {
       <button data-do="add">Save entry</button></div>
       <p class="notice">Situations are included in attendance calculations. Overtime is counted only when supported by recorded punches.</p>
       <h2 class="section-heading">Recent entries</h2>${entriesTable(userEntries(me.id).slice(0, 10), true)}`,
-  'My time': () => pageHeading('My attendance', 'Your daily punches and attendance totals for the selected period.')
+  'My time': () => pageHeading('My attendance', 'Review your recorded punches, daily attendance calculations, situations, and overtime.')
     + range() + summary(report(me.id), me.id) + `<h2 class="section-heading">Daily attendance</h2>` + dayTable(me.id, report(me.id))
     + `<h2 class="section-heading">Situations and overtime entered</h2>` + entriesTable(userEntries(me.id, from, to), true),
   'My team': () => pageHeading('My team', 'A summary of attendance and overtime for your team.')
@@ -253,11 +346,11 @@ const views = {
           `<select aria-label="Decision for ${esc(r.date)}" data-k="${esc(k)}" data-d="${r.date}"><option value="">Choose</option><option value="approve">Approve</option><option value="reject">Reject</option></select>`]))
         + `<div class="toolbar"><button data-do="submit" data-k="${esc(k)}">Submit evaluation</button></div>`;
     }).join('') || '<div class="card empty-state">There are no attendance evaluations waiting for you.</div>'),
-  Reports: () => pageHeading('Attendance report', 'Review, filter and export your employee attendance.')
+  Reports: () => pageHeading('Attendance report', 'Select an employee and date range to review every stored punch and the calculated attendance details.')
     + `<div class="toolbar filterbar card">
        <div class="field employee-filter"><label for="who">EMPLOYEE</label><select id="who">${staff().map(u => `<option value="${esc(u.id)}" ${u.id === who ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}</select></div>
-       <div class="field date-filter"><label for="from">FROM</label><input type="date" id="from" value="${from}"></div>
-       <div class="field date-filter"><label for="to">TO</label><input type="date" id="to" value="${to}"></div>
+       <div class="field date-filter"><label for="from">FROM</label><input type="date" id="from" min="${RETENTION_START}" value="${from}"></div>
+       <div class="field date-filter"><label for="to">TO</label><input type="date" id="to" min="${RETENTION_START}" value="${to}"></div>
        <div class="filter-actions"><button data-do="start">Manager evaluation</button><button data-do="export" class="alt">Export Excel</button><button data-do="reopen" class="alt">Reopen evaluation</button></div>
        <span class="badge neutral">Evaluation: ${esc(db.evals[evalKey(who, from)]?.status || 'not started')}</span></div>`
     + summary(report(who), who) + `<div class="report-section-heading"><h2 class="section-heading">Attendance details</h2><span class="report-period">${esc(from)} – ${esc(to)}</span></div>` + dayTable(who, report(who)),
@@ -381,7 +474,9 @@ const actions = {
     if (devicePeriod === 'custom') {
       startDate = $('#device-from').value;
       endDate = $('#device-to').value;
-      if (!startDate || !endDate || startDate > endDate) throw new Error('Choose a valid custom date range.');
+      if (!startDate || !endDate || startDate < RETENTION_START || startDate > endDate) {
+        throw new Error(`Choose a valid date range within the four-month retention period (from ${RETENTION_START}).`);
+      }
     } else {
       const daysBack = Number(devicePeriod);
       if (![1, 7, 30].includes(daysBack)) throw new Error('Choose a valid fetch duration.');
@@ -403,17 +498,12 @@ const actions = {
         && /^\d{4}-\d\d-\d\d$/.test(record.date)
         && /^([01]\d|2[0-3]):[0-5]\d$/.test(record.time);
     });
-    for (let index = 0; index < valid.length; index += 400) {
-      const batch = store.batch();
-      valid.slice(index, index + 400).forEach(record => batch.set(
-        store.collection('punches').doc([record.employeeId, device.site, record.date, record.time].join('_')),
-        { uid: record.uid, employeeId: record.employeeId, site: device.site, date: record.date, time: record.time }
-      ));
-      await batch.commit();
-    }
+    const synced = await savePunches(valid.map(record => ({ ...record, site: device.site })));
+    from = startDate;
+    to = endDate;
     const skipped = result.records.length - valid.length;
     const recordCount = count => `${count} record${count === 1 ? '' : 's'}`;
-    deviceMessage = `Fetched ${recordCount(result.records.length)} from ${device.name}; synced ${recordCount(valid.length)} to attendance. ${skipped ? `Skipped ${recordCount(skipped)} with no matching employee or valid data.` : 'All fetched records matched existing employees.'}`;
+    deviceMessage = `Fetched ${recordCount(result.records.length)} from ${device.name}; stored ${recordCount(synced)} unique attendance times. The same date range is selected in Reports. ${skipped ? `Skipped ${recordCount(skipped)} with no matching employee or valid data.` : 'All fetched records matched existing employees.'}`;
   },
   async add() {
     const [type, date, a, b, note] = ['#type', '#date', '#a', '#b', '#note'].map(s => $(s).value);
@@ -458,13 +548,10 @@ async function importFile(file) {
   const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { raw: false, dateNF: 'yyyy-mm-dd' });
   const byId = Object.fromEntries(users.filter(u => u.employeeId).map(u => [u.employeeId, u.id]));
   const good = rows.map(r => ({ employeeId: String(r.employee_id), site: String(r.site), date: String(r.date), time: String(r.time).padStart(5, '0') }))
-    .filter(p => byId[p.employeeId] && /^[\w-]+$/.test(p.site) && /^\d{4}-\d\d-\d\d$/.test(p.date) && p.date >= LIVE && /^([01]\d|2[0-3]):[0-5]\d$/.test(p.time));
+    .filter(p => byId[p.employeeId] && /^[\w-]+$/.test(p.site) && /^\d{4}-\d\d-\d\d$/.test(p.date) && p.date >= RETENTION_START && /^([01]\d|2[0-3]):[0-5]\d$/.test(p.time))
+    .map(p => ({ ...p, uid: byId[p.employeeId] }));
   if (!confirm(`${rows.length} rows, ${good.length} valid. Import?`)) return;
-  for (let i = 0; i < good.length; i += 400) {
-    const batch = store.batch();
-    good.slice(i, i + 400).forEach(p => batch.set(store.collection('punches').doc([p.employeeId, p.site, p.date, p.time].join('_')), { ...p, uid: byId[p.employeeId] }));
-    await batch.commit();
-  }
+  await savePunches(good);
   await load();
 }
 const loginMarkup = () => `<section class="card auth-card">

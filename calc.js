@@ -7,6 +7,14 @@ function cycleOf(date) { // 25th to 24th
   const s = new Date(Date.UTC(y, d >= 25 ? m - 1 : m - 2, 25));
   return [iso(s), iso(new Date(Date.UTC(s.getUTCFullYear(), s.getUTCMonth() + 1, 24)))];
 }
+function shiftMonths(date, amount) {
+  const [year, month, day] = date.split('-').map(Number);
+  const monthIndex = month - 1 + amount;
+  const targetYear = year + Math.floor(monthIndex / 12);
+  const targetMonth = ((monthIndex % 12) + 12) % 12;
+  const targetDay = Math.min(day, new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate());
+  return iso(new Date(Date.UTC(targetYear, targetMonth, targetDay)));
+}
 function days(from, to) {
   const out = [];
   for (let d = new Date(from); iso(d) <= to; d.setUTCDate(d.getUTCDate() + 1)) out.push(iso(d));
@@ -48,4 +56,4 @@ function calcDay(date, punches, entries, holidays, decision) {
   else { r.excused = excused; r.delay = raw - excused; }
   return r;
 }
-if (typeof module !== 'undefined') module.exports = { calcDay, cycleOf, dedupe, days, toMin };
+if (typeof module !== 'undefined') module.exports = { calcDay, cycleOf, dedupe, days, shiftMonths, toMin };

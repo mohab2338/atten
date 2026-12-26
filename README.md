@@ -7,13 +7,15 @@ Firestore for accounts and data, and exports attendance reports to Excel.
 ## What the current project does
 
 - **Employees** can sign in, record a situation or overtime period, and review their
-  calculated attendance. Their delay, missed-day, excused-time, and overtime summary
-  tiles open the matching time details for the selected period.
+  calculated attendance. Their attendance table lists each stored punch, daily delay or
+  missed status, situation and overtime times/descriptions, and credited totals. Their
+  delay, missed-day, excused-time, and overtime summary tiles open matching details.
 - **Managers** can review their team and submit approve/reject decisions for an opened
   attendance cycle. Managers with employee records also get the employee views.
-- **Administrators** can view employee reports, including clickable time-summary details,
-  import fingerprint punches from an Excel file, add holidays, start/reopen manager
-  evaluations, and export reports.
+- **Administrators** can select an employee and date range to view the same attendance
+  ledger as employees, including each retained punch and clickable time-summary details.
+  They can also import fingerprint punches from an Excel file, add holidays, start/reopen
+  manager evaluations, and export reports.
 - **Attendance calculations** combine punches, deduplicate punches within 60 minutes,
   calculate missed time from 09:00–17:00, treat Friday and Saturday as days off, and use
   cycles from the 25th through the 24th.
@@ -88,7 +90,14 @@ using the device ID as the default username and a matching employee profile; the
 is marked to require a password change at first sign-in. It does not silently create
 accounts or invent passwords. **Fetch and sync records** offers today, the last 7 days,
 the last 30 days, or a custom date range, then uploads records that match existing
-employee IDs.
+employee IDs. Punches use a stable employee-and-time document ID, so importing or syncing
+the same employee's punch again overwrites it rather than creating a duplicate. Punches
+are retained for up to four months: reports hide older punches, and an administrator
+session removes expired and duplicate punch documents from Firestore. Data cleanup uses
+regular Firestore writes and does not require a scheduled cloud function. Cleanup runs
+when an administrator opens the app; if no administrator signs in for an extended
+period, expired documents may remain stored until the next admin session. Cleanup is
+subject to the project's normal Firestore usage quotas.
 
 Run the calculation tests with:
 

@@ -698,6 +698,26 @@
     .badge.approved { --tone: #13795f; --wash: #e9f8f1; --edge: #c0e7d7; }
     .badge.rejected { --tone: #b63b50; --wash: #fff0f2; --edge: #efc8cf; }
     .note-text { max-width: 380px; }
+    .ledger-row td { transition: background-color .15s ease; }
+    .ledger-row.tone-delay { --ledger-wash: #fffaf4; }
+    .ledger-row.tone-missed { --ledger-wash: #fff7f8; }
+    .ledger-row.tone-excused { --ledger-wash: #f7fbfe; }
+    .ledger-row.tone-overtime { --ledger-wash: #f5fbf8; }
+    tbody tr.ledger-row td { background: var(--ledger-wash, #fff); }
+    tbody tr.ledger-row:hover td { background: var(--ledger-wash, #f5fbf9); }
+    .ledger-row td:first-child { border-left: 4px solid transparent; }
+    .ledger-row.tone-delay td:first-child { border-left-color: #b55b1c; }
+    .ledger-row.tone-missed td:first-child { border-left-color: #b63b50; }
+    .ledger-row.tone-excused td:first-child { border-left-color: #2874a5; }
+    .ledger-row.tone-overtime td:first-child { border-left-color: #13795f; }
+    .ledger-entry { display: grid; min-width: 180px; gap: 3px; white-space: normal; }
+    .ledger-entry + .ledger-entry { margin-top: 7px; padding-top: 7px; border-top: 1px solid #e8edeb; }
+    .ledger-entry strong { color: #344a50; font-size: 13px; }
+    .ledger-entry > span { max-width: 320px; color: #637771; font-size: 13px; }
+    .punch-count { display: block; color: #536a68; font-size: 12px; font-weight: 700; }
+    .ledger-times { display: block; margin-top: 3px; color: #314c4a; font-variant-numeric: tabular-nums; }
+    .ledger-date { font-variant-numeric: tabular-nums; }
+    .ledger-substatus { display: block; margin-top: 4px; color: #71817c; font-size: 12px; }
     .notice { border-color: #d4eee7; background: #f0faf7; color: #3c7569; }
     .auth-card {
       position: relative;
