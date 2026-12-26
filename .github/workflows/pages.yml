@@ -38,8 +38,9 @@ jobs:
         uses: actions/checkout@v4
       - name: Prepare website artifact
         run: |
-          mkdir -p _site
+          mkdir -p _site/assets
           cp index.html app.js calc.js _site/
+          cp assets/gateworx-logo.png assets/gatelock-logo.png _site/assets/
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:

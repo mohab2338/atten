@@ -2,7 +2,19 @@ const fb = firebase.initializeApp({ apiKey: 'AIzaSyCo3aa8gG5qZ3m_ayWqKZU1vgg9uNX
 const auth = fb.auth(), store = fb.firestore();
 const LIVE = '2026-12-25';
 const TODAY = new Date().toLocaleDateString('en-CA');
-let users = [], db, me, view = '', who, [from, to] = cycleOf(TODAY);
+const normalizeUserName = name => String(name ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
+const GATEWORX_USERS = new Set([
+  'Admin', 'Amr', 'shimaa Abbas', 'abdelrahman', 'M@raafat', 'mohamed magdy',
+  'Mai', 'Menna', 'Doaa', 'shimaa Elsayed'
+].map(normalizeUserName));
+const companyLogo = profile => {
+  const gateworx = String(profile?.role ?? '').toLowerCase() === 'admin'
+    || GATEWORX_USERS.has(normalizeUserName(profile?.fullName));
+  return gateworx
+    ? { src: 'assets/gateworx-logo.png', name: 'GATEWORX' }
+    : { src: 'assets/gatelock-logo.png', name: 'GateLock' };
+};
+let users = [], db, me, view = '', who, openSummary = '', [from, to] = cycleOf(TODAY);
 const rowsOf = async q => (await q.get()).docs.map(d => ({ ...d.data(), key: d.id }));
 async function load() {
   const uid = auth.currentUser.uid, U = store.collection('users');
@@ -42,12 +54,62 @@ function report(id, a = from, b = to) {
 }
 const total = (rows, k) => rows.reduce((s, r) => s + r[k], 0);
 const pageHeading = (title, description) => `<div class="page-heading"><div><h1>${title}</h1><p>${description}</p></div></div>`;
-const summary = rows => `<div class="stats">
-  <div class="stat tone-delay"><span class="stat-label">Delay</span><strong class="stat-value">${hm(total(rows, 'delay'))}</strong></div>
-  <div class="stat tone-missed"><span class="stat-label">Missed days</span><strong class="stat-value">${total(rows, 'missed')}</strong></div>
-  <div class="stat tone-excused"><span class="stat-label">Excused time</span><strong class="stat-value">${hm(total(rows, 'excused'))}</strong></div>
-  <div class="stat tone-overtime"><span class="stat-label">Overtime</span><strong class="stat-value">${hm(total(rows, 'overtime'))}</strong></div>
-</div>`;
+const summaryDetails = (kind, rows, id) => {
+  const matching = rows.filter(r => kind === 'delay' ? r.delay > 0
+    : kind === 'missed' ? r.missed > 0
+    : kind === 'excused' ? r.excused > 0
+    : r.overtime > 0);
+  const dayEntries = (date, type) => {
+    const evaluation = db.evals[evalKey(id, date)];
+    return db.entries.filter(e => e.id === id && e.date === date && e.type === type
+      && (!evaluation || e.at <= evaluation.at));
+  };
+  let head, body;
+  if (kind === 'delay') {
+    head = ['Date', 'First punch', 'Last punch', 'Delay'];
+    body = matching.map(r => [esc(r.date), esc(clock(r.in)), esc(clock(r.out)), `<span class="badge tone-delay">${hm(r.delay)}</span>`]);
+  } else if (kind === 'missed') {
+    head = ['Date', 'First punch', 'Last punch', 'Attendance'];
+    body = matching.map(r => [esc(r.date), esc(clock(r.in)), esc(clock(r.out)),
+      `<span class="badge tone-missed">${r.in === undefined ? 'No punches recorded' : 'Missed day'}</span>`]);
+  } else if (kind === 'excused') {
+    head = ['Date', 'Situation entries', 'Excused time'];
+    body = matching.map(r => {
+      const entries = dayEntries(r.date, 'situation');
+      const times = entries.length
+        ? entries.map(e => `<span class="summary-time-entry">${esc(e.from)}–${esc(e.to)}${e.note ? ` · ${esc(e.note)}` : ''}</span>`).join('')
+        : '<span class="muted">No situation entry; time was excused by evaluation.</span>';
+      return [esc(r.date), times, `<span class="badge tone-excused">${hm(r.excused)}</span>`];
+    });
+  } else {
+    head = ['Date', 'Overtime entries', 'Credited overtime'];
+    body = matching.map(r => {
+      const entries = dayEntries(r.date, 'overtime');
+      const times = entries.length
+        ? entries.map(e => `<span class="summary-time-entry">${esc(e.from)}–${esc(e.to)}${e.note ? ` · ${esc(e.note)}` : ''}</span>`).join('')
+        : '<span class="muted">No overtime entry found.</span>';
+      return [esc(r.date), times, `<span class="badge tone-overtime">${hm(r.overtime)}</span>`];
+    });
+  }
+  const titles = { delay: 'Delay details', missed: 'Missed-day details', excused: 'Excused-time details', overtime: 'Overtime details' };
+  return `<section class="card summary-detail" id="summary-details" aria-live="polite">
+    <div class="summary-detail-heading"><h2>${titles[kind]}</h2><button type="button" class="alt small" data-close-summary aria-label="Close details">Close</button></div>
+    ${table(head, body)}
+  </section>`;
+};
+const summary = (rows, id) => {
+  const cards = [
+    ['delay', 'Delay', hm(total(rows, 'delay')), 'tone-delay'],
+    ['missed', 'Missed days', String(total(rows, 'missed')), 'tone-missed'],
+    ['excused', 'Excused time', hm(total(rows, 'excused')), 'tone-excused'],
+    ['overtime', 'Overtime', hm(total(rows, 'overtime')), 'tone-overtime']
+  ];
+  return `<div class="stats">${cards.map(([kind, label, value, tone]) =>
+    `<button type="button" class="stat ${tone}" data-summary="${kind}" aria-expanded="${openSummary === kind}" aria-controls="summary-details">
+      <span class="stat-label">${label}</span><strong class="stat-value">${value}</strong><span class="stat-hint">${openSummary === kind ? 'Showing details' : 'View details'} <span aria-hidden="true">↗</span></span>
+    </button>`).join('')}
+  </div>${openSummary ? summaryDetails(openSummary, rows, id) : ''}`;
+};
 const table = (head, body) => `<div class="card table-card"><div class="table-scroll"><table>
   <thead><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr></thead>
   <tbody>${body.length ? body.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`).join('')
@@ -100,7 +162,7 @@ const views = {
       <p class="notice">Situations are included in attendance calculations. Overtime is counted only when supported by recorded punches.</p>
       <h2 class="section-heading">Recent entries</h2>${entriesTable(userEntries(me.id).slice(0, 10), true)}`,
   'My time': () => pageHeading('My attendance', 'Your daily punches and attendance totals for the selected period.')
-    + range() + summary(report(me.id)) + `<h2 class="section-heading">Daily attendance</h2>` + dayTable(me.id, report(me.id))
+    + range() + summary(report(me.id), me.id) + `<h2 class="section-heading">Daily attendance</h2>` + dayTable(me.id, report(me.id))
     + `<h2 class="section-heading">Situations and overtime entered</h2>` + entriesTable(userEntries(me.id, from, to), true),
   'My team': () => pageHeading('My team', 'A summary of attendance and overtime for your team.')
     + range() + `<h2 class="section-heading">Team attendance</h2>` + table(['Employee', 'Delay', 'Missed days', 'Excused', 'Overtime'], team().map(u => {
@@ -120,11 +182,14 @@ const views = {
           `<select aria-label="Decision for ${esc(r.date)}" data-k="${esc(k)}" data-d="${r.date}"><option value="">Choose</option><option value="approve">Approve</option><option value="reject">Reject</option></select>`]))
         + `<div class="toolbar"><button data-do="submit" data-k="${esc(k)}">Submit evaluation</button></div>`;
     }).join('') || '<div class="card empty-state">There are no attendance evaluations waiting for you.</div>'),
-  Reports: () => pageHeading('Attendance reports', 'Review attendance details and export reports for employees.')
-    + `<div class="toolbar card"><div class="field grow"><label for="who">EMPLOYEE</label><select id="who">${staff().map(u => `<option value="${esc(u.id)}" ${u.id === who ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}</select></div>
-       <button data-do="start">Start manager evaluation</button><button data-do="export" class="alt">Export Excel</button><button data-do="reopen" class="alt">Reopen evaluation</button>
-       <span class="badge neutral">Evaluation: ${esc(db.evals[evalKey(who, from)]?.status || 'not started')}</span></div>` + range()
-    + summary(report(who)) + `<h2 class="section-heading">Daily attendance</h2>` + dayTable(who, report(who)),
+  Reports: () => pageHeading('Attendance report', 'Review, filter and export your employee attendance.')
+    + `<div class="toolbar filterbar card">
+       <div class="field employee-filter"><label for="who">EMPLOYEE</label><select id="who">${staff().map(u => `<option value="${esc(u.id)}" ${u.id === who ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}</select></div>
+       <div class="field date-filter"><label for="from">FROM</label><input type="date" id="from" value="${from}"></div>
+       <div class="field date-filter"><label for="to">TO</label><input type="date" id="to" value="${to}"></div>
+       <div class="filter-actions"><button data-do="start">Manager evaluation</button><button data-do="export" class="alt">Export Excel</button><button data-do="reopen" class="alt">Reopen evaluation</button></div>
+       <span class="badge neutral">Evaluation: ${esc(db.evals[evalKey(who, from)]?.status || 'not started')}</span></div>`
+    + summary(report(who), who) + `<div class="report-section-heading"><h2 class="section-heading">Attendance details</h2><span class="report-period">${esc(from)} – ${esc(to)}</span></div>` + dayTable(who, report(who)),
   'Import and holidays': () => pageHeading('Data and holidays', 'Import fingerprint attendance records and maintain company holidays.')
     + `<h2 class="section-heading">Import punch records</h2><div class="card toolbar"><div class="field grow"><label for="file">EXCEL WORKBOOK (.XLSX)</label><input type="file" id="file" accept=".xlsx"></div><button data-do="template" class="alt">Download template</button></div>
     <h2 class="section-heading">Company holidays</h2><div class="card toolbar"><div class="field"><label for="hol">HOLIDAY DATE</label><input type="date" id="hol"></div><button data-do="holiday">Add holiday</button></div>
@@ -136,8 +201,14 @@ function render() {
     : [...(own ? ['Add time', 'My time'] : []), ...(me.role === 'manager' ? ['My team', 'Evaluation'] : [])];
   if (!tabs.includes(view)) view = tabs[0];
   const pending = Object.entries(db.evals).filter(([k, v]) => v.status === 'open' && person(k.split('_')[0])?.manager === me.id).length;
-  $('#bar').innerHTML = `<b>${esc(me.name)}</b><button data-do="logout" class="alt">Sign out</button>`
-    + tabs.map(t => `<button data-tab="${t}" class="${t === view ? '' : 'alt'}">${t}${t === 'Evaluation' && pending ? ` (${pending} new)` : ''}</button>`).join('');
+  const logo = companyLogo(me);
+  $('#bar').classList.toggle('gatelock-theme', logo.name === 'GateLock');
+  $('#bar').innerHTML = `<div class="brand-lockup" aria-label="${logo.name} Attendance">
+      <img src="${logo.src}" alt="${logo.name}">
+      <span class="brand-copy"><strong>Attendance</strong><small>TIME &amp; REPORTING</small></span>
+    </div>
+    <nav class="top-nav" aria-label="Main navigation">${tabs.map(t => `<button data-tab="${t}" class="${t === view ? 'active' : ''}">${t}${t === 'Evaluation' && pending ? ` <span class="nav-count">${pending}</span>` : ''}</button>`).join('')}</nav>
+    <div class="bar-account"><span class="account-name">${esc(me.name)}</span><button data-do="logout" class="alt">Sign out</button></div>`;
   $('#app').innerHTML = views[view]();
 }
 const actions = {
@@ -194,6 +265,25 @@ async function importFile(file) {
   }
   await load();
 }
+const loginMarkup = () => `<section class="card auth-card">
+  <div class="auth-brand" role="img" aria-label="GATEWORX and GateLock logos alternate">
+    <img class="auth-logo-first" src="assets/gateworx-logo.png" alt="" aria-hidden="true">
+    <img class="auth-logo-second" src="assets/gatelock-logo.png" alt="" aria-hidden="true">
+  </div>
+  <h1>Welcome back</h1><p>Sign in to view your attendance workspace.</p>
+  <div class="field"><label for="user">USERNAME</label><input id="user" placeholder="Username" autocomplete="username"></div>
+  <div class="field"><label for="pass">PASSWORD</label><input id="pass" type="password" placeholder="Password" autocomplete="current-password"></div>
+  <button id="signin">Sign in</button>
+</section>`;
+const passwordMarkup = profile => {
+  const logo = companyLogo(profile);
+  return `<section class="card auth-card">
+    <div class="auth-brand"><img src="${logo.src}" alt="${logo.name} logo"></div>
+    <h1>Set a new password</h1><p>Update your temporary password to continue.</p>
+    <div class="field"><label for="new">NEW PASSWORD</label><input id="new" type="password" placeholder="New password" autocomplete="new-password"></div>
+    <button id="setpass">Change password</button>
+  </section>`;
+};
 document.addEventListener('click', async e => {
   const el = e.target.closest('button'); if (!el) return;
   try {
@@ -202,7 +292,13 @@ document.addEventListener('click', async e => {
       await auth.currentUser.updatePassword($('#new').value);
       await store.collection('users').doc(auth.currentUser.uid).update({ mustChangePassword: false });
       await load();
-    } else if (el.dataset.tab) { view = el.dataset.tab; render(); }
+    } else if (el.dataset.summary) {
+      openSummary = openSummary === el.dataset.summary ? '' : el.dataset.summary;
+      render();
+    } else if (el.hasAttribute('data-close-summary')) {
+      openSummary = '';
+      render();
+    } else if (el.dataset.tab) { view = el.dataset.tab; openSummary = ''; render(); }
     else if (el.dataset.do) { await actions[el.dataset.do](el); if (!['logout', 'export', 'template'].includes(el.dataset.do)) await load(); }
   } catch (err) { alert(err.message); }
 });
@@ -211,13 +307,17 @@ document.addEventListener('change', e => {
   if (id === 'file') return importFile(files[0]);
   if (id === 'me') me = person(value); else if (id === 'who') who = value;
   else if (id === 'from') from = value; else if (id === 'to') to = value; else return;
+  openSummary = '';
   render();
 });
 auth.onAuthStateChanged(async user => {
-  if (!user) return $('#app').innerHTML = '<section class="card auth-card"><h1>Welcome back</h1><p>Sign in to view your attendance workspace.</p><div class="field"><label for="user">USERNAME</label><input id="user" placeholder="Username" autocomplete="username"></div><div class="field"><label for="pass">PASSWORD</label><input id="pass" type="password" placeholder="Password" autocomplete="current-password"></div><button id="signin">Sign in</button></section>';
+  if (!user) {
+    $('#app').innerHTML = loginMarkup();
+    return;
+  }
   try {
     const mine = await store.collection('users').doc(user.uid).get();
-  if (mine.data().mustChangePassword) $('#app').innerHTML = '<section class="card auth-card"><h1>Set a new password</h1><p>Update your temporary password to continue.</p><div class="field"><label for="new">NEW PASSWORD</label><input id="new" type="password" placeholder="New password" autocomplete="new-password"></div><button id="setpass">Change password</button></section>';
+    if (mine.data().mustChangePassword) $('#app').innerHTML = passwordMarkup(mine.data());
     else await load();
   } catch (err) { alert(err.message); }
 });
