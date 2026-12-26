@@ -898,6 +898,88 @@
     .email-period > p { flex: 1 1 300px; margin: 0; font-size: 13px; }
     .email-message { margin-bottom: 14px; }
     .email-recipient, .email-manager-cc { min-width: 205px; }
+    .wfh-summary {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px 20px;
+      padding: 17px 21px;
+      border-color: #d7ebe5;
+      background: linear-gradient(120deg, #f0faf7, #fff 72%);
+    }
+    .wfh-summary > div { display: grid; gap: 4px; }
+    .wfh-summary strong { color: #245c50; }
+    .wfh-summary span, .wfh-summary p { color: #61766f; font-size: 13px; }
+    .wfh-summary p { flex: 1 1 100%; margin: 0; overflow-wrap: anywhere; }
+    .toast-stack {
+      position: fixed;
+      z-index: 40;
+      right: 22px;
+      bottom: 22px;
+      display: grid;
+      width: min(440px, calc(100vw - 28px));
+      gap: 10px;
+      pointer-events: none;
+    }
+    .toast-message {
+      display: flex;
+      align-items: flex-start;
+      gap: 14px;
+      padding: 15px 16px;
+      border: 1px solid #c8e8dc;
+      border-radius: 15px;
+      background: rgb(250 255 252 / 97%);
+      box-shadow: 0 14px 38px rgb(26 54 49 / 17%);
+      color: #245d4f;
+      font-size: 14px;
+      font-weight: 600;
+      animation: toast-enter .24s ease-out both;
+      pointer-events: auto;
+      backdrop-filter: blur(12px);
+    }
+    .toast-error { border-color: #f0c7ce; background: rgb(255 250 251 / 98%); color: #9e3346; }
+    .toast-close { min-width: 28px; min-height: 28px; margin: -5px -6px 0 auto; padding: 0; background: transparent; box-shadow: none; color: inherit; font-size: 21px; }
+    .toast-close:hover { transform: none; background: rgb(0 0 0 / 5%); box-shadow: none; }
+    @keyframes toast-enter { from { opacity: 0; transform: translateY(12px) scale(.98); } to { opacity: 1; transform: none; } }
+    .notification-backdrop {
+      position: fixed;
+      z-index: 50;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      padding: 20px;
+      background: rgb(20 38 37 / 42%);
+      backdrop-filter: blur(6px);
+    }
+    .notification-dialog {
+      display: grid;
+      width: min(430px, 100%);
+      justify-items: center;
+      gap: 12px;
+      padding: 30px;
+      border-color: #e0eae6;
+      border-radius: 22px;
+      box-shadow: 0 28px 80px rgb(18 41 38 / 22%);
+      text-align: center;
+      animation: toast-enter .2s ease-out both;
+    }
+    .notification-icon {
+      display: grid;
+      width: 48px;
+      height: 48px;
+      place-items: center;
+      border: 1px solid #cbe9df;
+      border-radius: 16px;
+      background: #edf9f5;
+      color: #13836d;
+      font-size: 24px;
+      font-weight: 800;
+    }
+    .notification-dialog h2 { font-size: 21px; }
+    .notification-dialog p { margin: 0; color: var(--muted); font-size: 14px; }
+    .notification-actions { display: flex; justify-content: center; gap: 10px; margin-top: 8px; }
+    .notification-actions button { min-width: 112px; }
     .stats { grid-template-columns: repeat(5, minmax(0, 1fr)); }
     @media (min-width: 1500px) {
       #bar { min-height: 100px; }
@@ -945,6 +1027,8 @@
       .selection-tools button { width: 100%; }
       .email-settings .device-actions, .email-settings .device-actions button { width: 100%; }
       .email-period .field { flex: 1 1 calc(50% - 8px); min-width: 0; }
+      .toast-stack { right: 14px; bottom: 14px; width: calc(100vw - 28px); }
+      .notification-dialog { padding: 24px 20px; }
       .stat { min-height: 98px; padding: 13px; }
       .stat-label { font-size: 11px; }
       .stat-value { font-size: 22px; }
@@ -975,9 +1059,6 @@
     }
     @media (prefers-reduced-motion: reduce) {
       .auth-card::before, .auth-card::after { animation: none; }
-      .auth-brand { animation: none; background: #000; }
-      .auth-brand .auth-logo-first { animation: none; opacity: 1; }
-      .auth-brand .auth-logo-second { animation: none; opacity: 0; }
       .stat { transition: none; }
     }
   </style>

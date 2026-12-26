@@ -34,6 +34,11 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    match /workFromHomeAllowances/{uid} {
+      allow read: if canSee(uid);
+      allow write: if isAdmin();
+    }
+
     match /entries/{id} {
       allow read: if canSee(resource.data.uid);
       allow create: if isAdmin() || (signedIn() && request.resource.data.uid == request.auth.uid

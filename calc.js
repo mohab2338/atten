@@ -68,6 +68,12 @@ function applyPenaltyExclusion(row) {
     ? { ...row, delay: 0, missed: 0, forgottenPunchDeduction: 0 }
     : row;
 }
+function applyWorkFromHomeAllowance(rows, usedDates) {
+  const dates = new Set(usedDates);
+  return rows.map(row => dates.has(row.date) && row.missed > 0
+    ? { ...row, missedBeforeWorkFromHome: row.missed, missed: 0, workFromHomeApplied: true }
+    : { ...row, workFromHomeApplied: false });
+}
 function applyOvertimeOffsets(rows) {
   const result = rows.map(row => ({ ...row, overtime: 0, overtimeOffset: 0 }));
   const cycles = new Map();
@@ -127,4 +133,4 @@ function calcDay(date, punches, entries, holidays, decision, overtimeDecision) {
   r.delay = Math.max(0, raw - excused);
   return r;
 }
-if (typeof module !== 'undefined') module.exports = { applyForgotPunchPolicy, applyOvertimeOffsets, applyPenaltyExclusion, calcDay, cycleOf, dedupe, days, salaryDeductionBreakdown, salaryDeductionDays, shiftMonths, toMin };
+if (typeof module !== 'undefined') module.exports = { applyForgotPunchPolicy, applyOvertimeOffsets, applyPenaltyExclusion, applyWorkFromHomeAllowance, calcDay, cycleOf, dedupe, days, salaryDeductionBreakdown, salaryDeductionDays, shiftMonths, toMin };

@@ -1,5 +1,5 @@
 const assert = require('assert');
-const { applyForgotPunchPolicy, applyOvertimeOffsets, applyPenaltyExclusion, calcDay, cycleOf, dedupe, salaryDeductionBreakdown, salaryDeductionDays, shiftMonths, toMin } = require('./calc.js');
+const { applyForgotPunchPolicy, applyOvertimeOffsets, applyPenaltyExclusion, applyWorkFromHomeAllowance, calcDay, cycleOf, dedupe, salaryDeductionBreakdown, salaryDeductionDays, shiftMonths, toMin } = require('./calc.js');
 const day = (t, e = [], d, overtimeDecision) => calcDay('2026-12-24', t.map(toMin), e, [], d, overtimeDecision);
 assert.deepStrictEqual(cycleOf('2026-12-25'), ['2026-12-25', '2027-01-24']);
 assert.deepStrictEqual(cycleOf('2027-01-24'), ['2026-12-25', '2027-01-24']);
@@ -122,4 +122,16 @@ assert.strictEqual(excludedDay.out, toMin('16:00'));
 assert.strictEqual(excludedDay.excused, 15);
 assert.strictEqual(excludedDay.overtime, 30);
 assert.deepStrictEqual(excludedDay.punches, ['09:30', '16:00']);
+const wfhRows = applyWorkFromHomeAllowance([
+  { date: '2026-12-21', missed: 1 },
+  { date: '2026-12-22', missed: 0 },
+  { date: '2026-12-23', missed: 1 }
+], ['2026-12-21', '2026-12-22']);
+assert.strictEqual(wfhRows[0].missed, 0);
+assert.strictEqual(wfhRows[0].missedBeforeWorkFromHome, 1);
+assert.strictEqual(wfhRows[0].workFromHomeApplied, true);
+assert.strictEqual(wfhRows[1].missed, 0);
+assert.strictEqual(wfhRows[1].workFromHomeApplied, false);
+assert.strictEqual(wfhRows[2].missed, 1);
+assert.strictEqual(wfhRows[2].workFromHomeApplied, false);
 console.log('All tests passed');

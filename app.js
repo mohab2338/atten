@@ -15,7 +15,7 @@ const companyLogo = profile => {
     : { src: 'assets/gatelock-logo.png', name: 'GateLock' };
 };
 let users = [], db, me, view = '', who, openSummary = '', showDeductions = false, [from, to] = cycleOf(TODAY);
-let selectionMode = false, selectedDays = new Set(), mailSettings = { sender: '', passwordConfigured: false, employees: {} };
+let selectionMode = false, selectedDays = new Set(), managerWho = '', mailSettings = { sender: '', passwordConfigured: false, employees: {} };
 let emailMessage = '', emailFrom = RETENTION_START, emailTo = TODAY, longPressTimer;
 let evaluationTimer;
 let deviceSettings = { devices: [], credentialConfigured: false, credentialFileName: '' };
@@ -46,13 +46,18 @@ function endOfTodayAtFive() {
   closeAt.setHours(17, 0, 0, 0);
   return closeAt;
 }
+function nextEvaluationDeadline() {
+  const deadline = endOfTodayAtFive();
+  if (deadline.getTime() <= Date.now()) deadline.setDate(deadline.getDate() + 1);
+  return deadline;
+}
 function scheduleEvaluationRefresh() {
   clearTimeout(evaluationTimer);
   const nextDeadline = Object.values(db.evals).filter(evaluation => evaluation.status === 'open')
     .map(evaluationDeadline).filter(date => date && date.getTime() > Date.now())
     .sort((a, b) => a - b)[0];
   if (!nextDeadline) return;
-  evaluationTimer = setTimeout(() => load().catch(error => alert(error.message)),
+  evaluationTimer = setTimeout(() => load().catch(error => notify(error.message, 'error')),
     Math.min(nextDeadline.getTime() - Date.now() + 100, 2147483000));
 }
 async function closeExpiredEvaluations(evaluations) {
@@ -117,6 +122,12 @@ async function load() {
     .map(p => ({ ...p, id: p.uid }));
   const entries = (await mine('entries')).map(e => ({ ...e, id: e.uid, at: e.createdAt?.toMillis() || Date.now() }));
   const adjustments = await mine('attendanceAdjustments');
+  const workFromHomeAllowances = admin
+    ? await rowsOf(store.collection('workFromHomeAllowances'))
+    : (await Promise.all(users.map(async employee => {
+      const allowance = await store.collection('workFromHomeAllowances').doc(employee.id).get();
+      return allowance.exists ? { ...allowance.data(), key: allowance.id } : null;
+    }))).filter(Boolean);
   let evs = [];
   if (admin) evs = await rowsOf(store.collection('evaluations'));
   else for (const f of me.role === 'manager' ? ['uid', 'managerUid'] : ['uid']) evs.push(...await rowsOf(store.collection('evaluations').where(f, '==', uid)));
@@ -126,8 +137,10 @@ async function load() {
     await closeExpiredEvaluations(uniqueEvaluations.filter(evaluation =>
       admin || evaluation.managerUid === uid));
   }
-  db = { punches, entries, adjustments, holidays: (await rowsOf(store.collection('holidays'))).map(h => h.key),
+  db = { punches, entries, adjustments, workFromHomeAllowances,
+    holidays: (await rowsOf(store.collection('holidays'))).map(h => h.key),
     evals: Object.fromEntries(uniqueEvaluations.map(e => [e.key, { ...e, at: e.startedAt, decisions: e.decisions || {} }])) };
+  if (admin) await synchronizeWorkFromHomeUsage();
   scheduleEvaluationRefresh();
   if (window.desktopAPI && admin) deviceSettings = await window.desktopAPI.getDeviceSettings();
   who = who || staff()[0]?.id;
@@ -140,9 +153,14 @@ const clock = m => m === undefined ? '—' : `${String(Math.floor(m / 60)).padSt
 const weekday = d => new Date(d).toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'UTC' });
 const person = id => users.find(u => u.id === id);
 const team = () => users.filter(u => u.manager === me.id);
+const currentTeamMemberId = () => {
+  const members = team();
+  if (!members.some(employee => employee.id === managerWho)) managerWho = members[0]?.id || '';
+  return managerWho;
+};
 const staff = () => users.filter(u => u.role !== 'admin' && (u.role === 'employee' || u.employeeId));
 const evalKey = (id, date) => id + '_' + cycleOf(date)[0];
-function report(id, a = from, b = to) {
+function reportBase(id, a = from, b = to) {
   const cycleStart = cycleOf(a)[0];
   const calculationStart = cycleStart < RETENTION_START ? RETENTION_START : cycleStart;
   const excludedDates = new Set(db.adjustments
@@ -166,8 +184,48 @@ function report(id, a = from, b = to) {
   const adjustedRows = applyForgotPunchPolicy(policyRows).map(applyPenaltyExclusion);
   return applyOvertimeOffsets(adjustedRows).filter(row => row.date >= a);
 }
+function workFromHomeAllowance(id) {
+  return db.workFromHomeAllowances.find(item => item.uid === id) || { uid: id, allowedDays: 0, usedDates: [] };
+}
+function report(id, a = from, b = to) {
+  const usedDates = new Set(workFromHomeAllowance(id).usedDates || []);
+  return applyWorkFromHomeAllowance(reportBase(id, a, b), usedDates);
+}
+const workFromHomeSummary = id => {
+  const allowance = workFromHomeAllowance(id);
+  const usedDates = [...new Set(allowance.usedDates || [])].sort();
+  return `<section class="card wfh-summary">
+    <div><strong>Work-from-home allowance</strong><span>${usedDates.length} of ${allowance.allowedDays || 0} day${Number(allowance.allowedDays) === 1 ? '' : 's'} used · ${Math.max(0, (allowance.allowedDays || 0) - usedDates.length)} remaining</span></div>
+    <p>${usedDates.length ? `Allowance used on: ${usedDates.map(esc).join(', ')}` : 'No missed day has used this allowance yet.'}</p>
+  </section>`;
+};
+async function synchronizeWorkFromHomeUsage() {
+  for (const employee of staff()) {
+    const current = workFromHomeAllowance(employee.id);
+    const allowedDays = Number.isInteger(current.allowedDays) && current.allowedDays > 0
+      ? current.allowedDays : 0;
+    const eligibleDates = new Set(reportBase(employee.id, RETENTION_START, TODAY)
+      .filter(row => row.missed > 0).map(row => row.date));
+    const existingDates = [...new Set(current.usedDates || [])]
+      .filter(date => date < RETENTION_START || eligibleDates.has(date))
+      .sort();
+    const usedDates = existingDates.slice(0, allowedDays);
+    for (const date of [...eligibleDates].sort()) {
+      if (usedDates.length >= allowedDays) break;
+      if (!usedDates.includes(date)) usedDates.push(date);
+    }
+    usedDates.sort();
+    if (current.allowedDays === allowedDays
+      && JSON.stringify([...(current.usedDates || [])].sort()) === JSON.stringify(usedDates)) continue;
+    await store.collection('workFromHomeAllowances').doc(employee.id).set({
+      uid: employee.id, allowedDays, usedDates,
+      updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
+  }
+  db.workFromHomeAllowances = await rowsOf(store.collection('workFromHomeAllowances'));
+}
 const total = (rows, k) => rows.reduce((s, r) => s + r[k], 0);
-const pageHeading = (title, description) => `<div class="page-heading"><div><h1>${title}</h1><p>${description}</p></div></div>`;
+const pageHeading = (title, description) => `<div class="page-heading"><div><h1>${title}</h1>${description ? `<p>${description}</p>` : ''}</div></div>`;
 const summaryDetails = (kind, rows, id) => {
   const matching = rows.filter(r => kind === 'attendance' ? true : kind === 'delay' ? r.delay > 0
     : kind === 'missed' ? r.missed > 0
@@ -187,12 +245,12 @@ const summaryDetails = (kind, rows, id) => {
     body = matching.map(r => [esc(r.date), esc(weekday(r.date)), esc(clock(r.in)), esc(clock(r.out)),
       `<span class="badge tone-missed">${r.in === undefined ? 'No punches recorded' : 'Missed day'}</span>`]);
   } else if (kind === 'excused') {
-    head = ['Date', 'Weekday', 'Situation entries', 'Excused time'];
+    head = ['Date', 'Weekday', 'Excuse entries', 'Excuse time'];
     body = matching.map(r => {
       const entries = dayEntries(r.date, 'situation');
       const times = entries.length
         ? entries.map(e => `<span class="summary-time-entry">${esc(e.from)}–${esc(e.to)}${e.note ? ` · ${esc(e.note)}` : ''}</span>`).join('')
-        : '<span class="muted">No situation entry; time was excused by evaluation.</span>';
+        : '<span class="muted">No excuse entry; time was excused by manager evaluation.</span>';
       return [esc(r.date), esc(weekday(r.date)), times, `<span class="badge tone-excused">${hm(r.excused)}</span>`];
     });
   } else if (kind === 'overtime') {
@@ -260,6 +318,7 @@ const table = (head, body) => `<div class="card table-card"><div class="table-sc
 const cells = r => ({ Date: r.date, Weekday: weekday(r.date), In: clock(r.in), Out: clock(r.out), Notes: r.notes,
   'Expected workday': r.off ? 'No' : 'Yes', 'Attendance record exists': r.in === undefined ? 'No' : 'Yes',
   Delay: hm(r.delay), 'Missed day': r.missed,
+  'Work-from-home allowance used': r.workFromHomeApplied ? 'Yes' : 'No',
   'Forgotten punch': r.forgotPunch ? r.forgotPunchAllowance ? 'Monthly allowance' : 'Half-day penalty' : '',
   'Forgotten-punch deduction (days)': r.forgottenPunchDeduction,
   'Penalty excluded by admin': r.excludedPenalty ? 'Yes' : 'No',
@@ -269,14 +328,14 @@ const cells = r => ({ Date: r.date, Weekday: weekday(r.date), In: clock(r.in), O
 const dayTable = (id, rows) => {
   const canExclude = me?.role === 'admin' && view === 'Reports';
   const head = [...(canExclude && selectionMode ? ['Select'] : []), 'Date', 'Weekday', 'Device punches',
-    'Delay', 'Missed day / punch', 'Situation / description', 'Excused', 'Overtime / description',
+    'Delay', 'Missed day / punch', 'Excuse / permission details', 'Excused', 'Overtime / description',
     'Overtime used in cycle', 'Cycle overtime offset applied to this day', 'Manager decisions'];
   const body = rows.map(r => {
     const evaluation = db.evals[evalKey(id, r.date)];
     const dayDecisions = decisionsFor(evaluation, r.date);
     const dayEntries = db.entries.filter(e => e.id === id && e.date === r.date
       && (!evaluation || e.at <= evaluation.at));
-    const situations = dayEntries.filter(e => e.type === 'situation');
+    const excuses = dayEntries.filter(e => e.type === 'situation');
     const overtime = dayEntries.filter(e => e.type === 'overtime');
     const punches = db.punches.filter(p => p.id === id && p.date === r.date)
       .sort((a, b) => a.time.localeCompare(b.time));
@@ -291,15 +350,17 @@ const dayTable = (id, rows) => {
     const punchDetails = punches.length
       ? `<span class="punch-count">${punches.length} punch${punches.length === 1 ? '' : 'es'}</span><span class="ledger-times">${punches.map(p => `${esc(p.time)}${p.site ? ` · ${esc(p.site)}` : ''}`).join(', ')}</span>`
       : '<span class="muted">No device punches</span>';
-    const situationDetails = situations.length
-      ? entryDetails(situations, '', dayDecisions.attendance)
-      : '<span class="muted">No situation entry</span>';
+    const excuseDetails = excuses.length
+      ? entryDetails(excuses, '', dayDecisions.attendance)
+      : '<span class="muted">No excuse entry</span>';
     const decisions = [
-      dayDecisions.attendance ? `<span class="ledger-entry"><strong>Attendance / situations</strong>${decisionStatus(dayDecisions.attendance)}</span>` : '',
+      dayDecisions.attendance ? `<span class="ledger-entry"><strong>Attendance / excuses</strong>${decisionStatus(dayDecisions.attendance)}</span>` : '',
       dayDecisions.overtime ? `<span class="ledger-entry"><strong>Overtime</strong>${decisionStatus(dayDecisions.overtime)}</span>` : ''
     ].filter(Boolean).join('') || '—';
     const missedStatus = r.excludedPenalty
       ? '<span class="badge neutral">Penalty excluded by admin</span>'
+      : r.workFromHomeApplied
+        ? '<span class="badge approved">Work-from-home allowance used · 1 day</span>'
       : r.forgotPunch
         ? `<span class="badge ${r.forgotPunchAllowance ? 'approved' : 'tone-missed'}">${r.forgotPunchAllowance ? 'Forgotten punch · monthly allowance' : 'Forgotten punch · ½ day'}</span>${decisionStatus(dayDecisions.attendance)}`
       : r.missed
@@ -321,7 +382,7 @@ const dayTable = (id, rows) => {
         punchDetails,
         r.delay ? `<span class="badge tone-delay">${hm(r.delay)}</span>` : '—',
         missedStatus,
-        situationDetails,
+        excuseDetails,
         r.excused ? `<span class="badge tone-excused">${hm(r.excused)}</span>` : '—',
         entryDetails(overtime, '—', dayDecisions.overtime),
         r.overtime ? `<span class="badge tone-overtime">${hm(r.overtime)}</span>` : '—',
@@ -340,14 +401,16 @@ const dayTable = (id, rows) => {
   return selectionTools + table(head, body);
 };
 const salaryDeductions = () => `<section class="salary-deductions">
-  <div class="report-section-heading"><div><h2 class="section-heading">Salary deductions</h2><p class="muted">Every started 15 minutes of net delay equals ¼ day after situation excuses and verified overtime offsets. Later incomplete-punch days equal ½ day; the first incomplete-punch day in each 25th–24th cycle is forgiven. Each missed day deducts one full day.</p></div></div>
-  ${table(['Employee', 'Expected workdays', 'Days with punches', 'Delay deduction (days)', 'Forgotten-punch deduction (days)', 'Missed-day deduction (days)', 'Total deduction (days)'], staff().map(employee => {
+  <div class="report-section-heading"><div><h2 class="section-heading">Salary deductions</h2><p class="muted">Every started 15 minutes of net delay equals ¼ day. Incomplete punches follow the monthly allowance. Missed days deduct one day each, reduced one-for-one by assigned work-from-home days.</p></div></div>
+  ${table(['Employee', 'Expected workdays', 'Days with punches', 'Delay deduction (days)', 'Forgotten-punch deduction (days)', 'Missed days', 'WFH days used', 'Missed-day deduction (days)', 'Total deduction (days)'], staff().map(employee => {
     const rows = report(employee.id);
     const deductions = salaryDeductionBreakdown(rows);
+    const wfhUsed = rows.filter(row => row.workFromHomeApplied).length;
     const expected = rows.filter(row => !row.off).length;
     const recorded = rows.filter(row => db.punches.some(punch => punch.id === employee.id && punch.date === row.date)).length;
     return [esc(employee.name), String(expected), String(recorded), deductions.delayDays.toFixed(2),
-      deductions.forgottenPunchDays.toFixed(2), deductions.missedDays.toFixed(2),
+      deductions.forgottenPunchDays.toFixed(2), String(deductions.missedDays), String(wfhUsed),
+      deductions.missedDays.toFixed(2),
       `<span class="badge ${deductions.totalDays ? 'tone-delay' : 'neutral'}">${deductions.totalDays.toFixed(2)} day${deductions.totalDays === 1 ? '' : 's'}</span>`];
   }))}
 </section>`;
@@ -466,7 +529,7 @@ const userEntries = (id, a, b) => db.entries
 const entriesTable = (entries, canDelete = false) => table(
   ['Type', 'Date', 'From', 'To', 'Note', ...(canDelete ? ['Actions'] : [])],
   entries.map(e => [
-    `<span class="badge ${e.type === 'situation' ? 'tone-excused' : 'tone-overtime'}">${e.type === 'situation' ? 'Situation' : 'Overtime'}</span>`,
+    `<span class="badge ${e.type === 'situation' ? 'tone-excused' : 'tone-overtime'}">${e.type === 'situation' ? 'Excuse / permission' : 'Overtime'}</span>`,
     esc(e.date), esc(e.from), esc(e.to), `<span class="note-text" title="${esc(e.note)}">${esc(e.note || '—')}</span>`,
     ...(canDelete ? [`<button class="danger small" data-do="deleteEntry" data-entry="${esc(e.key)}" aria-label="Delete ${esc(e.type)} for ${esc(e.date)}">Delete</button>`] : [])
   ])
@@ -497,7 +560,7 @@ const emailReportsPage = () => {
     <div class="card toolbar email-period">
       <div class="field"><label for="email-from">REPORT FROM</label><input id="email-from" type="date" min="${RETENTION_START}" max="${TODAY}" value="${esc(emailFrom)}"></div>
       <div class="field"><label for="email-to">REPORT TO</label><input id="email-to" type="date" min="${RETENTION_START}" max="${TODAY}" value="${esc(emailTo)}"></div>
-      <p class="muted">Each email includes expected-versus-recorded attendance days, the deduction breakdown, and the employee’s daily punches, delay, missed-day/incomplete-punch status, situations, overtime, and manager decisions.</p>
+      <p class="muted">Each email includes expected-versus-recorded attendance days, the deduction breakdown, and the employee’s daily punches, delay, missed-day/incomplete-punch status, excuses, overtime, and manager decisions.</p>
     </div>
     <h2 class="section-heading">Employee recipients</h2>
     ${table(['Employee', 'Recipient', 'Manager CC', 'Action'], rows)}`;
@@ -507,7 +570,7 @@ async function updatePenaltyExclusions(exclude) {
   const dates = [...selectedDays].sort();
   if (!dates.length) throw new Error('Select at least one attendance day.');
   const verb = exclude ? 'exclude calculated penalties for' : 'restore calculated penalties for';
-  if (!confirm(`This will ${verb} ${dates.length} selected day${dates.length === 1 ? '' : 's'}. Punch records and entered situations/overtime will not be deleted. Continue?`)) return;
+  if (!await confirmAction(`This will ${verb} ${dates.length} selected day${dates.length === 1 ? '' : 's'}. Punch records and entered excuses/overtime will not be deleted. Continue?`)) return;
   for (let index = 0; index < dates.length; index += 400) {
     const batch = store.batch();
     dates.slice(index, index + 400).forEach(date => {
@@ -524,31 +587,38 @@ async function updatePenaltyExclusions(exclude) {
   selectionMode = false;
 }
 const views = {
-  'Add time': () => pageHeading('Add a time entry', 'Record a situation or overtime period for a specific day.')
+  'Enter excuse': () => pageHeading('Please enter an excuse/permission!', '')
     + `<div class="card form-card">
-      <div class="field"><label for="type">ENTRY TYPE</label><select id="type"><option value="situation">Situation</option><option value="overtime">Overtime</option></select></div>
+      <div class="field"><label for="type">ENTRY TYPE</label><select id="type"><option value="situation">Excuse / permission</option><option value="overtime">Overtime</option></select></div>
       <div class="field"><label for="date">DATE</label><input type="date" id="date" value="${TODAY}"></div>
       <div class="field"><label for="a">FROM</label><input type="time" id="a" value="09:00"></div>
       <div class="field"><label for="b">TO</label><input type="time" id="b" value="10:00"></div>
       <div class="field grow"><label for="note">NOTE</label><input id="note" placeholder="What happened and why?"></div>
       <button data-do="add">Save entry</button></div>
-      <p class="notice">Situation entries immediately excuse overlapping delay minutes. Verified overtime is pooled within the 25th–24th cycle and offsets remaining delay minute-for-minute; it is not a separate credit. Overtime must be supported by recorded punches. Manager rejection restores the canceled delay.</p>
+      <p class="notice">Excuses immediately cover overlapping delay minutes. Verified overtime is pooled within the 25th–24th cycle and offsets remaining delay minute-for-minute; it is not a separate credit. Overtime must be supported by recorded punches. Manager rejection restores the canceled delay.</p>
       <h2 class="section-heading">Recent entries</h2>${entriesTable(userEntries(me.id).slice(0, 10), true)}`,
-  'My time': () => pageHeading('My attendance', 'Review your recorded punches, daily attendance calculations, situations, and overtime.')
-    + range() + summary(report(me.id), me.id) + `<h2 class="section-heading">Daily attendance</h2>` + dayTable(me.id, report(me.id))
-    + `<h2 class="section-heading">Situations and overtime entered</h2>` + entriesTable(userEntries(me.id, from, to), true),
+  'My time': () => pageHeading('My attendance', 'Review your recorded punches, daily attendance calculations, excuses, and overtime.')
+    + range() + workFromHomeSummary(me.id) + summary(report(me.id), me.id) + `<h2 class="section-heading">Daily attendance</h2>` + dayTable(me.id, report(me.id))
+    + `<h2 class="section-heading">Excuses and overtime entered</h2>` + entriesTable(userEntries(me.id, from, to), true),
   'My team': () => pageHeading('My team', 'A summary of attendance and overtime for your team.')
     + managerEvaluationNotice()
-    + range() + `<h2 class="section-heading">Team attendance</h2>` + table(['Employee', 'Net delay', 'Missed days', 'Excused', 'Delay offset (overtime)'], team().map(u => {
+    + range() + `<h2 class="section-heading">Team attendance summary</h2>` + table(['Employee', 'Net delay', 'Missed days', 'Excused', 'Delay offset (overtime)'], team().map(u => {
       const r = report(u.id);
       return [esc(u.name), `<span class="badge tone-delay">${hm(total(r, 'delay'))}</span>`, `<span class="badge tone-missed">${total(r, 'missed')}</span>`,
         `<span class="badge tone-excused">${hm(total(r, 'excused'))}</span>`, `<span class="badge tone-overtime">${hm(total(r, 'overtime'))}</span>`];
     }))     + `<h2 class="section-heading">Overtime entries</h2>` + table(['Employee', 'Date', 'Weekday', 'From', 'To', 'Note'], db.entries.filter(e => e.type === 'overtime' && e.date >= from && e.date <= to && person(e.id)?.manager === me.id)
-      .map(e => [esc(person(e.id).name), esc(e.date), esc(weekday(e.date)), esc(e.from), esc(e.to), `<span class="note-text" title="${esc(e.note)}">${esc(e.note || '—')}</span>`])),
+      .map(e => [esc(person(e.id).name), esc(e.date), esc(weekday(e.date)), esc(e.from), esc(e.to), `<span class="note-text" title="${esc(e.note)}">${esc(e.note || '—')}</span>`]))
+    + `<div class="toolbar card employee-filter">
+      <div class="field grow"><label for="manager-who">EMPLOYEE ATTENDANCE DETAILS</label><select id="manager-who">${team().map(employee => `<option value="${esc(employee.id)}" ${employee.id === currentTeamMemberId() ? 'selected' : ''}>${esc(employee.name)}</option>`).join('')}</select></div>
+    </div>`
+    + (currentTeamMemberId() ? workFromHomeSummary(currentTeamMemberId())
+      + summary(report(currentTeamMemberId()), currentTeamMemberId())
+      + `<div class="report-section-heading"><h2 class="section-heading">Attendance details for ${esc(person(currentTeamMemberId())?.name || '')}</h2><span class="report-period">${esc(from)} – ${esc(to)}</span></div>`
+      + dayTable(currentTeamMemberId(), report(currentTeamMemberId())) : '<div class="card empty-state">No employees are assigned to this manager.</div>'),
   Evaluation: () => {
     const openReviews = Object.entries(db.evals).filter(([key, evaluation]) =>
       evaluationIsOpen(evaluation) && person(key.split('_')[0])?.manager === me.id);
-    return pageHeading('Attendance evaluation', 'Review the attendance/situation and overtime requests for your team.')
+    return pageHeading('Attendance evaluation', 'Review attendance, excuse/permission, and overtime requests for your team.')
       + managerEvaluationNotice()
       + (openReviews.map(([key, evaluation]) => {
         const [id, start] = key.split('_');
@@ -560,7 +630,7 @@ const views = {
         const lines = reviewRows.map(row => {
           const entries = db.entries.filter(entry => entry.id === id && entry.date === row.date
             && (!evaluation || entry.at <= evaluation.at));
-          const situations = entries.filter(entry => entry.type === 'situation');
+          const excuses = entries.filter(entry => entry.type === 'situation');
           const overtime = entries.filter(entry => entry.type === 'overtime');
           const decisions = decisionsFor(evaluation, row.date);
           const selection = (category, value) => `<select aria-label="${category} decision for ${esc(row.date)}" data-k="${esc(key)}" data-d="${esc(row.date)}" data-category="${category}"><option value="">Choose</option><option value="approve" ${value === 'approve' ? 'selected' : ''}>Approve</option><option value="reject" ${value === 'reject' ? 'selected' : ''}>Reject</option></select>`;
@@ -569,6 +639,8 @@ const views = {
             : '<span class="muted">—</span>';
           const attendanceReason = row.missed
             ? '<span class="badge tone-missed">Missed day · 1 day</span>'
+            : row.workFromHomeApplied
+              ? '<span class="badge approved">Work-from-home allowance used · 1 day</span>'
             : row.in === undefined && row.excused
               ? '<span class="badge tone-excused">Absence excused</span>'
               : row.incomplete ? '<span class="badge neutral">One punch only</span>'
@@ -576,14 +648,14 @@ const views = {
           return [
             esc(row.date), esc(weekday(row.date)), esc(clock(row.in)), esc(clock(row.out)),
             attendanceReason,
-            entryText(situations),
-            row.review || situations.length ? selection('attendance', decisions.attendance) : '<span class="muted">Not required</span>',
+            entryText(excuses),
+            row.review || excuses.length ? selection('attendance', decisions.attendance) : '<span class="muted">Not required</span>',
             entryText(overtime),
             overtime.length ? selection('overtime', decisions.overtime) : '<span class="muted">Not required</span>'
           ];
         });
         return `<h3>${esc(person(id)?.name || id)}, cycle from ${esc(start)}</h3>`
-          + table(['Date', 'Weekday', 'In', 'Out', 'Attendance and offsets', 'Situations / excuses', 'Attendance decision', 'Overtime requests', 'Overtime decision'], lines)
+          + table(['Date', 'Weekday', 'In', 'Out', 'Attendance and offsets', 'Excuse / permission', 'Attendance decision', 'Overtime requests', 'Overtime decision'], lines)
           + `<div class="toolbar"><button data-do="submit" data-k="${esc(key)}">Submit evaluation</button></div>`;
       }).join('') || '<div class="card empty-state">There are no attendance evaluations waiting for you.</div>');
   },
@@ -598,6 +670,18 @@ const views = {
     + summary(report(who), who) + `<div class="report-section-heading"><h2 class="section-heading">Attendance details</h2><span class="report-period">${esc(from)} – ${esc(to)}</span></div>` + dayTable(who, report(who)),
   'Fingerprint devices': deviceSyncPage,
   'Email reports': emailReportsPage,
+  'Work from home': () => pageHeading('Work-from-home allowances', 'Set each employee’s one-time allowance. Allowance days automatically cover missed days one-for-one and are recorded against the covered date.')
+    + table(['Employee', 'Allowed days', 'Used days', 'Remaining', 'Save allowance'], staff().map(employee => {
+      const allowance = workFromHomeAllowance(employee.id);
+      const used = [...new Set(allowance.usedDates || [])].length;
+      return [
+        esc(employee.name),
+        `<input class="wfh-allowance" type="number" min="0" max="365" step="1" data-employee="${esc(employee.id)}" value="${Number(allowance.allowedDays) || 0}" aria-label="Allowed work-from-home days for ${esc(employee.name)}">`,
+        String(used),
+        String(Math.max(0, (Number(allowance.allowedDays) || 0) - used)),
+        `<div class="device-actions"><button type="button" class="small" data-do="saveWorkFromHomeAllowance" data-employee="${esc(employee.id)}">Save</button><button type="button" class="danger small" data-do="deleteWorkFromHomeAllowance" data-employee="${esc(employee.id)}">Delete</button></div>`
+      ];
+    })),
   'Import and holidays': () => pageHeading('Data and holidays', 'Import fingerprint attendance records and maintain company holidays.')
     + `<h2 class="section-heading">Import punch records</h2><div class="card toolbar"><div class="field grow"><label for="file">EXCEL WORKBOOK (.XLSX)</label><input type="file" id="file" accept=".xlsx"></div><button data-do="template" class="alt">Download template</button></div>
     <h2 class="section-heading">Company holidays</h2><div class="card toolbar"><div class="field"><label for="hol">HOLIDAY DATE</label><input type="date" id="hol"></div><button data-do="holiday">Add holiday</button></div>
@@ -605,9 +689,10 @@ const views = {
 };
 function render() {
   const own = me.role === 'employee' || (me.role === 'manager' && me.employeeId);
-  const tabs = me.role === 'admin' ? ['Reports', ...(window.desktopAPI ? ['Fingerprint devices', 'Email reports'] : []), 'Import and holidays']
-    : [...(own ? ['Add time', 'My time'] : []), ...(me.role === 'manager' ? ['My team', 'Evaluation'] : [])];
+  const tabs = me.role === 'admin' ? ['Reports', 'Work from home', ...(window.desktopAPI ? ['Fingerprint devices', 'Email reports'] : []), 'Import and holidays']
+    : [...(own ? ['Enter excuse', 'My time'] : []), ...(me.role === 'manager' ? ['My team', 'Evaluation'] : [])];
   if (!tabs.includes(view)) view = tabs[0];
+  if (me.role === 'manager') currentTeamMemberId();
   const pending = Object.entries(db.evals).filter(([key, evaluation]) =>
   evaluationIsOpen(evaluation) && person(key.split('_')[0])?.manager === me.id).length;
   const logo = companyLogo(me);
@@ -619,6 +704,51 @@ function render() {
     <nav class="top-nav" aria-label="Main navigation">${tabs.map(t => `<button data-tab="${t}" class="${t === view ? 'active' : ''}">${t}${t === 'Evaluation' && pending ? ` <span class="nav-count">${pending}</span>` : ''}</button>`).join('')}</nav>
     <div class="bar-account"><span class="account-name">${esc(me.name)}</span><button data-do="logout" class="alt">Sign out</button></div>`;
   $('#app').innerHTML = views[view]();
+}
+function notify(message, kind = 'success') {
+  let container = document.querySelector('.toast-stack');
+  if (!container) {
+    container = document.createElement('div');
+    container.className = 'toast-stack';
+    container.setAttribute('aria-live', 'polite');
+    container.setAttribute('aria-relevant', 'additions');
+    document.body.append(container);
+  }
+  const toast = document.createElement('div');
+  toast.className = `toast-message toast-${kind}`;
+  toast.setAttribute('role', kind === 'error' ? 'alert' : 'status');
+  toast.innerHTML = `<span>${esc(message)}</span><button type="button" class="toast-close" aria-label="Dismiss notification">×</button>`;
+  container.append(toast);
+  const dismiss = () => toast.remove();
+  toast.querySelector('.toast-close').addEventListener('click', dismiss);
+  setTimeout(dismiss, kind === 'error' ? 7000 : 4500);
+}
+function confirmAction(message, title = 'Please confirm') {
+  return new Promise(resolve => {
+    const backdrop = document.createElement('div');
+    backdrop.className = 'notification-backdrop';
+    backdrop.innerHTML = `<section class="notification-dialog card" role="alertdialog" aria-modal="true" aria-labelledby="notification-title" aria-describedby="notification-message">
+      <span class="notification-icon" aria-hidden="true">?</span>
+      <h2 id="notification-title">${esc(title)}</h2><p id="notification-message">${esc(message)}</p>
+      <div class="notification-actions"><button type="button" class="alt" data-confirm="no">Cancel</button><button type="button" data-confirm="yes">Continue</button></div>
+    </section>`;
+    const finish = answer => {
+      document.removeEventListener('keydown', onKeyDown);
+      backdrop.remove();
+      resolve(answer);
+    };
+    const onKeyDown = event => {
+      if (event.key === 'Escape') finish(false);
+    };
+    backdrop.addEventListener('click', event => {
+      if (event.target === backdrop) finish(false);
+    });
+    backdrop.querySelector('[data-confirm="no"]').addEventListener('click', () => finish(false));
+    backdrop.querySelector('[data-confirm="yes"]').addEventListener('click', () => finish(true));
+    document.addEventListener('keydown', onKeyDown);
+    document.body.append(backdrop);
+    backdrop.querySelector('[data-confirm="yes"]').focus();
+  });
 }
 const actions = {
   logout: () => auth.signOut().then(() => location.reload()),
@@ -642,7 +772,7 @@ const actions = {
   },
   async clearEmailPassword() {
     if (!mailSettings.passwordConfigured) return;
-    if (!confirm('Forget the encrypted Google App Password saved in this Windows user profile?')) return;
+    if (!await confirmAction('Forget the encrypted Google App Password saved in this Windows user profile?')) return;
     mailSettings = await window.desktopAPI.clearEmailPassword({ adminToken: await deviceAdminToken() });
     emailMessage = 'The saved App Password was removed from this computer.';
   },
@@ -673,7 +803,8 @@ const actions = {
         excludedPenalty: row.excludedPenalty,
         excusedMinutes: row.excused, overtimeMinutes: row.overtime,
         overtimeOffsetMinutes: row.overtimeOffset,
-        situations: formatEntries('situation'), overtimeEntries: formatEntries('overtime'),
+        situations: formatEntries('situation'), workFromHomeApplied: row.workFromHomeApplied,
+        overtimeEntries: formatEntries('overtime'),
         attendanceDecision: decisions.attendance, overtimeDecision: decisions.overtime,
         evaluationStatus: evaluation?.status || ''
       };
@@ -688,6 +819,29 @@ const actions = {
       rows
     });
     emailMessage = `Attendance report sent to ${result.recipient}; the employee’s manager was copied.`;
+  },
+  async saveWorkFromHomeAllowance(el) {
+    const employee = person(el.dataset.employee);
+    const input = document.querySelector(`.wfh-allowance[data-employee="${CSS.escape(el.dataset.employee)}"]`);
+    const allowedDays = Number(input?.value);
+    if (!employee || !Number.isInteger(allowedDays) || allowedDays < 0 || allowedDays > 365) {
+      throw new Error('Enter an allowed work-from-home day count from 0 to 365.');
+    }
+    const existing = workFromHomeAllowance(employee.id);
+    await store.collection('workFromHomeAllowances').doc(employee.id).set({
+      uid: employee.id,
+      allowedDays,
+      usedDates: existing.usedDates || [],
+      updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+    });
+    notify(`Saved ${allowedDays} work-from-home day${allowedDays === 1 ? '' : 's'} for ${employee.name}.`);
+  },
+  async deleteWorkFromHomeAllowance(el) {
+    const employee = person(el.dataset.employee);
+    if (!employee) throw new Error('Select a valid employee first.');
+    if (!await confirmAction(`Delete ${employee.name}’s work-from-home allowance? Previously covered missed days will be counted again.`)) return;
+    await store.collection('workFromHomeAllowances').doc(employee.id).delete();
+    notify(`Removed ${employee.name}’s work-from-home allowance.`);
   },
   excludePenalties() { return updatePenaltyExclusions(true); },
   restorePenalties() { return updatePenaltyExclusions(false); },
@@ -722,7 +876,7 @@ const actions = {
   },
   async removeDevice(el) {
     const device = deviceSettings.devices.find(item => item.id === el.dataset.device);
-    if (!device || !confirm(`Delete ${device.name} from this computer?`)) return;
+    if (!device || !await confirmAction(`Delete ${device.name} from this computer?`)) return;
     deviceSettings.devices = await window.desktopAPI.deleteDevice({
       id: device.id, adminToken: await deviceAdminToken()
     });
@@ -821,22 +975,25 @@ const actions = {
   },
   async add() {
     const [type, date, a, b, note] = ['#type', '#date', '#a', '#b', '#note'].map(s => $(s).value);
-    if (!date || !(a < b)) return alert('Choose a date, and an end time after the start.');
+    if (!date || !(a < b)) {
+      notify('Choose a date, and an end time after the start.', 'error');
+      return;
+    }
     await store.collection('entries').add({ uid: me.id, type, date, from: a, to: b, note, createdAt: firebase.firestore.FieldValue.serverTimestamp() });
-    alert('Saved.');
+    notify(`${type === 'situation' ? 'Excuse/permission' : 'Overtime'} saved.`);
   },
   async deleteEntry(el) {
     const entry = db.entries.find(e => e.key === el.dataset.entry);
     if (!entry || entry.uid !== me.id) throw new Error('This entry is no longer available or you do not have permission to delete it.');
-    if (!confirm(`Delete this ${entry.type} entry for ${entry.date}? This cannot be undone.`)) return;
+    const entryType = entry.type === 'situation' ? 'excuse/permission' : 'overtime';
+    if (!await confirmAction(`Delete this ${entryType} entry for ${entry.date}? This cannot be undone.`)) return;
     await store.collection('entries').doc(entry.key).delete();
   },
   async start() {
     const [a, b] = cycleOf(from);
-    if (b >= TODAY) return alert('This cycle has not ended yet.');
-    const closeAt = endOfTodayAtFive();
-    if (closeAt.getTime() <= Date.now()) throw new Error('The evaluation deadline is 5:00 PM today. Start this evaluation before 5:00 PM.');
-    const eligible = staff().filter(employee => employee.manager && !db.evals[evalKey(employee.id, a)]);
+    const closeAt = nextEvaluationDeadline();
+    const eligible = staff().filter(employee => employee.manager
+      && !evaluationIsOpen(db.evals[evalKey(employee.id, a)]));
     for (let index = 0; index < eligible.length; index += 400) {
       const batch = store.batch();
       eligible.slice(index, index + 400).forEach(employee => batch.set(
@@ -877,7 +1034,7 @@ const actions = {
       status: 'open',
       reopenedAt: Date.now(),
       startedAt: Date.now(),
-      closeAt: firebase.firestore.Timestamp.fromDate(new Date(Date.now() + 60 * 60 * 1000))
+      closeAt: firebase.firestore.Timestamp.fromDate(nextEvaluationDeadline())
     });
   },
   async submit(el) {
@@ -917,7 +1074,7 @@ async function importFile(file) {
   const good = rows.map(r => ({ employeeId: String(r.employee_id), site: String(r.site), date: String(r.date), time: String(r.time).padStart(5, '0') }))
     .filter(p => byId[p.employeeId] && /^[\w-]+$/.test(p.site) && /^\d{4}-\d\d-\d\d$/.test(p.date) && p.date >= RETENTION_START && /^([01]\d|2[0-3]):[0-5]\d$/.test(p.time))
     .map(p => ({ ...p, uid: byId[p.employeeId] }));
-  if (!confirm(`${rows.length} rows, ${good.length} valid. Import?`)) return;
+  if (!await confirmAction(`${rows.length} rows were found; ${good.length} are valid. Import them?`, 'Import attendance records')) return;
   await savePunches(good);
   await load();
 }
@@ -965,7 +1122,7 @@ document.addEventListener('click', async e => {
       render();
     }
     else if (el.dataset.do) { await actions[el.dataset.do](el); if (!['logout', 'export', 'template'].includes(el.dataset.do)) await load(); }
-  } catch (err) { alert(err.message); }
+  } catch (err) { notify(err.message, 'error'); }
 });
 document.addEventListener('pointerdown', event => {
   if (me?.role !== 'admin' || view !== 'Reports' || selectionMode || event.button !== 0) return;
@@ -990,7 +1147,7 @@ document.addEventListener('submit', async event => {
       await actions.createEmployee();
       await load();
     }
-  } catch (err) { alert(err.message); }
+  } catch (err) { notify(err.message, 'error'); }
 });
 document.addEventListener('change', e => {
   const { id, value, files } = e.target;
@@ -1002,6 +1159,7 @@ document.addEventListener('change', e => {
   }
   if (id === 'file') return importFile(files[0]);
   if (id === 'me') me = person(value); else if (id === 'who') who = value;
+  else if (id === 'manager-who') managerWho = value;
   else if (id === 'from') from = value; else if (id === 'to') to = value;
   else if (id === 'email-from') { emailFrom = value; return; }
   else if (id === 'email-to') { emailTo = value; return; }
@@ -1027,5 +1185,5 @@ auth.onAuthStateChanged(async user => {
     const mine = await store.collection('users').doc(user.uid).get();
     if (mine.data().mustChangePassword) $('#app').innerHTML = passwordMarkup(mine.data());
     else await load();
-  } catch (err) { alert(err.message); }
+  } catch (err) { notify(err.message, 'error'); }
 });

@@ -1,48 +1,57 @@
 # Attendance
 
 An attendance web app for combining employee fingerprint punches from two sites with
-employee-entered situations and overtime. It uses Firebase Authentication and Cloud
+employee-entered excuses/permissions and overtime. It uses Firebase Authentication and Cloud
 Firestore for accounts and data, and exports attendance reports to Excel.
 
 ## What the current project does
 
-- **Employees** can sign in, record a situation or overtime period, and review their
+- **Employees** can sign in, record an excuse/permission or overtime period, and review their
   calculated attendance. Their attendance table lists each stored punch, daily delay or
-  missed status, situation and overtime times/descriptions, and credited totals. Their
-  delay, missed-day, excused-time, and overtime summary tiles open matching details.
+  missed status, excuse and overtime times/descriptions, work-from-home allowance usage,
+  and credited totals. Their delay, missed-day, excused-time, and overtime summary tiles
+  open matching details.
 - **Managers** can review their team and submit approve/reject decisions for an opened
-  attendance cycle. Managers with employee records also get the employee views.
+  attendance cycle. The team summary remains available, and managers can select an
+  employee to see the same attendance ledger and work-from-home allowance details as
+  that employee. Managers with employee records also get the employee views.
 - **Administrators** can select an employee and date range to view the same attendance
   ledger as employees, including each retained punch and clickable time-summary details.
   They can also import fingerprint punches from an Excel file, add holidays, start/reopen
   manager evaluations, and export reports. In admin reports, admins can long-press/select
   days to exclude or restore calculated delay, missed-day, and
   incomplete-punch penalties. These adjustments never delete the original punches or
-  employee-entered situations/overtime. A fifth report tile compares expected workdays
-  with distinct days on which attendance punches exist.
+  employee-entered excuses/overtime. A work-from-home tab manages a fixed allowance
+  total per employee; each allowance day offsets one eligible missed day, assigned from
+  retained attendance records, and the covered dates appear in employee and manager
+  ledgers. Allowances do not reset monthly. A fifth report
+  tile compares expected workdays with distinct days on which attendance punches exist.
 - **Attendance calculations** combine punches, deduplicate punches within 60 minutes,
   count delay minutes only after 09:15 and early-leaving minutes only before 16:30,
   treat Friday and Saturday as days off, and use cycles from the 25th through the 24th.
-  Situation entries immediately excuse only the overlapping delay minutes. Verified
+  Excuse/permission entries immediately excuse only the overlapping delay minutes. Verified
   overtime minutes are pooled across the 25th–24th cycle and then offset the remaining
   delay minute-for-minute; excess overtime does not earn a separate credit or carry to
-  another cycle. Situation excuses take priority over overtime offsets. Manager
-  rejection of a situation or overtime request restores the related delay, and admin
+  another cycle. Excuses take priority over overtime offsets. Manager
+  rejection of an excuse or overtime request restores the related delay, and admin
   penalty exclusions can remove it. Cycle overtime is applied to the earliest remaining
   delay minutes first.
   The admin report calculates salary deductions for all employees: each started
   15-minute block of net delay equals a quarter day. The first scheduled day with exactly
   one punch in each 25th–24th cycle is forgiven; later one-punch days add half a day
-  each. A day with no punches is a full missed day unless a situation covers the full
+  each. A day with no punches is a full missed day unless an excuse covers the full
   penalty window, the manager approves the attendance, or an admin excludes that day.
   Overtime never cancels a missed day. Each remaining missed day is a separate one-day
   deduction. The deduction table shows delay, forgotten-punch, and missed-day deductions
   separately and includes all three in its total. Manager approval of an incomplete-punch
   request or an admin penalty exclusion waives its half-day deduction.
+  The admin-assigned work-from-home allowance offsets missed-day deductions one-for-one;
+  it never offsets delay or forgotten-punch deductions.
 - **Manager evaluations** notify managers in the app when the administrator starts a
-  review. Managers make separate attendance/situation and overtime decisions, which
+  review. Managers make separate attendance/excuse and overtime decisions, which
   employees can see in their daily attendance table. Initial reviews close at 5:00 PM
-  local time on their start date; reopened reviews close after one hour. Admins may close
+  local time on the start date if started before 5 PM, otherwise at 5:00 PM the following
+  day. Reopened reviews also close at the next upcoming 5:00 PM. Admins may close
   reviews manually at any time. An open app closes and records expired reviews, while
   Firestore rules block late manager submissions even if the app is offline; if nobody is
   signed in at the deadline, the status is recorded as closed on the next app visit.
@@ -78,14 +87,15 @@ open **Firebase Console → Firestore Database → Rules**, replace the rules wi
 of that file, and publish. Review the rules against any project-specific changes before
 replacing rules already in use.
 
-Employees may create their own situation and overtime entries and delete their own entries.
+Employees may create their own excuse/permission and overtime entries and delete their own entries.
 Administrators can delete any entry. Managers can view their team's entries but cannot
 delete entries created by other users. The app's Delete button will only work after rules
 allowing an employee to delete their own entry have been published.
 
 The rules also allow each employee and their manager to read that employee's
-`attendanceAdjustments`; only administrators can create, edit, or remove those penalty
-exclusions. Publish this file in Firebase Console before using the new report controls.
+`attendanceAdjustments` and `workFromHomeAllowances`; only administrators can create,
+edit, or remove those records. Publish this file in Firebase Console before using the
+report controls or work-from-home allowance tab.
 
 ## Run locally
 

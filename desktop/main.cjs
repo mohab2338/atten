@@ -145,6 +145,7 @@ function validateEmailReport(input) {
       excludedPenalty: Boolean(row.excludedPenalty),
       excusedMinutes: row.excusedMinutes, overtimeMinutes: row.overtimeMinutes,
       overtimeOffsetMinutes: row.overtimeOffsetMinutes,
+      workFromHomeApplied: Boolean(row.workFromHomeApplied),
       situations: validateEntries(row.situations),
       overtimeEntries: validateEntries(row.overtimeEntries),
       attendanceDecision: String(row.attendanceDecision ?? '').slice(0, 20),
@@ -184,7 +185,8 @@ function attendanceEmailHtml(report) {
         : row.missedDays ? `${row.missedDays} missed day(s)` : '—';
     return `<tr>${[
       escapedHtml(row.date), escapedHtml(row.weekday), punches, formatMinutes(row.delayMinutes),
-      punchStatus, details(row.situations), formatMinutes(row.excusedMinutes),
+      punchStatus, row.workFromHomeApplied ? 'Work-from-home allowance used · 1 day' : '—',
+      details(row.situations), formatMinutes(row.excusedMinutes),
       details(row.overtimeEntries), formatMinutes(row.overtimeMinutes),
       formatMinutes(row.overtimeOffsetMinutes),
       `Attendance: ${decision(row.attendanceDecision)}<br>Overtime used in cycle: ${formatMinutes(row.overtimeMinutes)} (${decision(row.overtimeDecision)})`
@@ -196,9 +198,9 @@ function attendanceEmailHtml(report) {
     <p>Expected workdays: <strong>${report.summary.expectedWorkdays}</strong> · Days with punch records: <strong>${report.summary.daysWithPunchRecords}</strong><br>
       Delay deduction: ${report.summary.delayDeductionDays.toFixed(2)} days · Forgotten-punch deduction: ${report.summary.forgottenPunchDeductionDays.toFixed(2)} days · Missed-day deduction: ${report.summary.missedDayDeductionDays.toFixed(2)} days · <strong>Total deduction: ${report.summary.totalDeductionDays.toFixed(2)} days</strong></p>
     <table style="border-collapse:collapse;width:100%;font-size:13px">
-      <thead><tr style="background:#edf5f4">${['Date', 'Weekday', 'Device punches', 'Net delay', 'Missed / incomplete', 'Situations', 'Excused', 'Overtime entries', 'Overtime used in cycle', 'Cycle overtime offset applied to this day', 'Manager decisions']
+      <thead><tr style="background:#edf5f4">${['Date', 'Weekday', 'Device punches', 'Net delay', 'Missed / incomplete', 'Work-from-home allowance', 'Excuse / permission', 'Excused', 'Overtime entries', 'Overtime used in cycle', 'Cycle overtime offset applied to this day', 'Manager decisions']
     .map(title => `<th style="padding:9px;border:1px solid #dce5e5;text-align:left">${title}</th>`).join('')}</tr></thead>
-      <tbody>${rows || '<tr><td colspan="11" style="padding:12px">No attendance records were available for this period.</td></tr>'}</tbody>
+      <tbody>${rows || '<tr><td colspan="12" style="padding:12px">No attendance records were available for this period.</td></tr>'}</tbody>
     </table>
   </body></html>`;
 }
@@ -214,7 +216,8 @@ function attendanceEmailText(report) {
     `Missed days: ${row.missedDays}`,
     `Forgotten punch: ${row.forgottenPunch ? row.forgottenPunchAllowance ? 'monthly allowance used' : `${row.forgottenPunchDeduction} day deduction` : 'no'}`,
     `Penalty excluded: ${row.excludedPenalty ? 'yes' : 'no'}`,
-    `Situations: ${entryText(row.situations)}`,
+    `Work-from-home allowance used: ${row.workFromHomeApplied ? 'yes' : 'no'}`,
+    `Excuses/permissions: ${entryText(row.situations)}`,
     `Excused: ${formatMinutes(row.excusedMinutes)}`,
     `Overtime entries: ${entryText(row.overtimeEntries)}`,
     `Overtime used in cycle: ${formatMinutes(row.overtimeMinutes)}`,

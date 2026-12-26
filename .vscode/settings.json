@@ -18,6 +18,10 @@
         "/^node --check app\\.js && node --check calc\\.js && node --check desktop/main\\.cjs && node --check desktop/preload\\.cjs$/": {
             "approve": true,
             "matchCommandLine": true
+        },
+        "/^node --check app\\.js && node --check calc\\.js && node --check desktop/main\\.cjs && git diff --check$/": {
+            "approve": true,
+            "matchCommandLine": true
         }
     }
 }
