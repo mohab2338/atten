@@ -13,6 +13,11 @@
         "/^npm ls tar --all && npm audit --json \\| node -e \"let s='';process\\.stdin\\.on\\('data',d=>s\\+=d\\)\\.on\\('end',\\(\\)=>\\{const v=JSON\\.parse\\(s\\)\\.vulnerabilities\\.tar;console\\.log\\(JSON\\.stringify\\(v,null,2\\)\\)\\}\\)\"$/": {
             "approve": true,
             "matchCommandLine": true
+        },
+        "npm test": true,
+        "/^node --check app\\.js && node --check calc\\.js && node --check desktop/main\\.cjs && node --check desktop/preload\\.cjs$/": {
+            "approve": true,
+            "matchCommandLine": true
         }
     }
 }

@@ -32,11 +32,36 @@ const overlap = (a, b, c, d) => Math.max(0, Math.min(b, d) - Math.max(a, c));
 function salaryDeductionDays(delayMinutes) {
   return Math.ceil(Math.max(0, delayMinutes) / 15) * 0.25;
 }
+function applyForgotPunchPolicy(rows) {
+  const counts = new Map();
+  return rows.map(row => {
+    const cycleStart = row.cycleStart || cycleOf(row.date)[0];
+    if (!row.forgotPunch || row.off || row.excludedPenalty) {
+      return { ...row, forgotPunchAllowance: false, forgotPunchOrdinal: 0, forgottenPunchDeduction: 0 };
+    }
+    const ordinal = (counts.get(cycleStart) || 0) + 1;
+    counts.set(cycleStart, ordinal);
+    const exempt = ordinal === 1 || row.attendanceDecision === 'approve' || row.excludedPenalty;
+    return {
+      ...row,
+      forgotPunchAllowance: ordinal === 1,
+      forgotPunchOrdinal: ordinal,
+      forgottenPunchDeduction: exempt ? 0 : 0.5
+    };
+  });
+}
+function applyPenaltyExclusion(row) {
+  return row.excludedPenalty
+    ? { ...row, delay: 0, missed: 0, forgottenPunchDeduction: 0 }
+    : row;
+}
 function calcDay(date, punches, entries, holidays, decision, overtimeDecision) {
   const off = [5, 6].includes(new Date(date).getUTCDay()) || holidays.includes(date);
   const p = dedupe(punches);
   const r = { date, in: p[0], out: p.length > 1 ? p[p.length - 1] : undefined, off,
     delay: 0, excused: 0, missed: 0, overtime: 0, incomplete: false, review: false,
+    forgotPunch: p.length === 1 && !off, forgotPunchAllowance: false,
+    forgottenPunchDeduction: 0,
     notes: entries.map(e => e.note).filter(Boolean).join('; ') };
   if (r.out !== undefined) entries.filter(e => e.type === 'overtime').forEach(e => {
     const a = Math.max(toMin(e.from), r.in), b = Math.min(toMin(e.to), r.out);
@@ -55,9 +80,9 @@ function calcDay(date, punches, entries, holidays, decision, overtimeDecision) {
   r.review = raw > 0 || r.incomplete;
   if (decision === 'approve') r.excused = raw;
   else if (decision === 'reject') {
-    if (p.length < 2) r.missed = 1; else r.delay = raw;
+    if (p.length === 0) r.missed = 1; else r.delay = raw;
   } else if (absent) r.missed = 1;
   else { r.excused = excused; r.delay = raw - excused; }
   return r;
 }
-if (typeof module !== 'undefined') module.exports = { calcDay, cycleOf, dedupe, days, salaryDeductionDays, shiftMonths, toMin };
+if (typeof module !== 'undefined') module.exports = { applyForgotPunchPolicy, applyPenaltyExclusion, calcDay, cycleOf, dedupe, days, salaryDeductionDays, shiftMonths, toMin };

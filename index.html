@@ -885,6 +885,20 @@
       outline: 3px solid rgb(0 173 145 / 42%);
       outline-offset: 3px;
     }
+    .tone-attendance { --tone: #5364a5; --wash: #eef0ff; --edge: #cfd5f4; }
+    .selection-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 14px 18px; }
+    .selection-tools > div { display: grid; flex: 1 1 250px; gap: 3px; }
+    .selection-tools .muted { font-size: 12px; }
+    .ledger-row[data-date] { cursor: default; touch-action: pan-x pan-y; }
+    .selected-ledger-row td { background: #eaf8f5 !important; }
+    .day-select { width: 22px; min-height: 22px; accent-color: #008c78; cursor: pointer; }
+    .email-settings { align-items: flex-end; }
+    .email-settings .email-help { flex: 1 1 100%; margin: 0; font-size: 13px; }
+    .email-period { align-items: end; }
+    .email-period > p { flex: 1 1 300px; margin: 0; font-size: 13px; }
+    .email-message { margin-bottom: 14px; }
+    .email-recipient, .email-manager-cc { min-width: 205px; }
+    .stats { grid-template-columns: repeat(5, minmax(0, 1fr)); }
     @media (min-width: 1500px) {
       #bar { min-height: 100px; }
       .brand-lockup img { width: 74px; height: 74px; }
@@ -894,6 +908,7 @@
       th, td { padding-block: 18px; }
     }
     @media (max-width: 900px) {
+      .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
       #bar { min-height: 0; flex-wrap: wrap; gap: 9px; padding: 12px 20px; }
       .brand-lockup { margin-right: auto; }
       .brand-lockup img { width: 50px; height: 50px; }
@@ -909,6 +924,7 @@
       .auth-brand { min-height: 280px; }
     }
     @media (max-width: 600px) {
+      .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .brand-lockup img { width: 44px; height: 44px; }
       .brand-copy strong { font-size: 14px; }
       .brand-copy small { font-size: 8px; }
@@ -925,6 +941,10 @@
       .device-credential { padding: 16px; }
       .device-fetch .field, .device-fetch button { flex-basis: 100%; width: 100%; }
       .stats { gap: 9px; }
+      .selection-tools { align-items: stretch; padding: 14px; }
+      .selection-tools button { width: 100%; }
+      .email-settings .device-actions, .email-settings .device-actions button { width: 100%; }
+      .email-period .field { flex: 1 1 calc(50% - 8px); min-width: 0; }
       .stat { min-height: 98px; padding: 13px; }
       .stat-label { font-size: 11px; }
       .stat-value { font-size: 22px; }

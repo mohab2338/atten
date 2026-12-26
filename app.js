@@ -15,6 +15,8 @@ const companyLogo = profile => {
     : { src: 'assets/gatelock-logo.png', name: 'GateLock' };
 };
 let users = [], db, me, view = '', who, openSummary = '', showDeductions = false, [from, to] = cycleOf(TODAY);
+let selectionMode = false, selectedDays = new Set(), mailSettings = { sender: '', passwordConfigured: false, employees: {} };
+let emailMessage = '', emailFrom = RETENTION_START, emailTo = TODAY, longPressTimer;
 let evaluationTimer;
 let deviceSettings = { devices: [], credentialConfigured: false, credentialFileName: '' };
 let discoveredDeviceUsers = [], deviceMessage = '', selectedDeviceId = '', editingDeviceId = '', pendingProvision = null;
@@ -114,6 +116,7 @@ async function load() {
   const punches = (admin ? await cleanPunches(punchDocs) : uniquePunches(punchDocs))
     .map(p => ({ ...p, id: p.uid }));
   const entries = (await mine('entries')).map(e => ({ ...e, id: e.uid, at: e.createdAt?.toMillis() || Date.now() }));
+  const adjustments = await mine('attendanceAdjustments');
   let evs = [];
   if (admin) evs = await rowsOf(store.collection('evaluations'));
   else for (const f of me.role === 'manager' ? ['uid', 'managerUid'] : ['uid']) evs.push(...await rowsOf(store.collection('evaluations').where(f, '==', uid)));
@@ -123,7 +126,7 @@ async function load() {
     await closeExpiredEvaluations(uniqueEvaluations.filter(evaluation =>
       admin || evaluation.managerUid === uid));
   }
-  db = { punches, entries, holidays: (await rowsOf(store.collection('holidays'))).map(h => h.key),
+  db = { punches, entries, adjustments, holidays: (await rowsOf(store.collection('holidays'))).map(h => h.key),
     evals: Object.fromEntries(uniqueEvaluations.map(e => [e.key, { ...e, at: e.startedAt, decisions: e.decisions || {} }])) };
   scheduleEvaluationRefresh();
   if (window.desktopAPI && admin) deviceSettings = await window.desktopAPI.getDeviceSettings();
@@ -140,7 +143,11 @@ const team = () => users.filter(u => u.manager === me.id);
 const staff = () => users.filter(u => u.role !== 'admin' && (u.role === 'employee' || u.employeeId));
 const evalKey = (id, date) => id + '_' + cycleOf(date)[0];
 function report(id, a = from, b = to) {
-  return days(a, b).filter(d => d >= RETENTION_START && d <= TODAY).map(date => {
+  const cycleStart = cycleOf(a)[0];
+  const calculationStart = cycleStart < RETENTION_START ? RETENTION_START : cycleStart;
+  const excludedDates = new Set(db.adjustments
+    .filter(item => item.uid === id && item.excludePenalty).map(item => item.date));
+  const allRows = days(calculationStart, b).filter(d => d >= RETENTION_START && d <= TODAY).map(date => {
     const ev = db.evals[evalKey(id, date)];
     const decisions = decisionsFor(ev, date);
     const punches = db.punches.filter(p => p.id === id && p.date === date);
@@ -150,13 +157,17 @@ function report(id, a = from, b = to) {
       ev?.status === 'submitted' ? decisions.overtime : undefined);
     return date === TODAY
       ? { ...result, delay: 0, excused: 0, missed: 0, overtime: 0, review: false, currentDay: true, decisions }
-      : { ...result, decisions };
+      : { ...result, decisions, cycleStart, attendanceDecision: decisions.attendance, excludedPenalty: excludedDates.has(date) };
   });
+  const policyRows = allRows.map(row => ({ ...row, cycleStart: cycleOf(row.date)[0],
+    attendanceDecision: row.attendanceDecision || row.decisions?.attendance,
+    excludedPenalty: row.excludedPenalty || excludedDates.has(row.date) }));
+  return applyForgotPunchPolicy(policyRows).filter(row => row.date >= a).map(applyPenaltyExclusion);
 }
 const total = (rows, k) => rows.reduce((s, r) => s + r[k], 0);
 const pageHeading = (title, description) => `<div class="page-heading"><div><h1>${title}</h1><p>${description}</p></div></div>`;
 const summaryDetails = (kind, rows, id) => {
-  const matching = rows.filter(r => kind === 'delay' ? r.delay > 0
+  const matching = rows.filter(r => kind === 'attendance' ? true : kind === 'delay' ? r.delay > 0
     : kind === 'missed' ? r.missed > 0
     : kind === 'excused' ? r.excused > 0
     : r.overtime > 0);
@@ -182,7 +193,7 @@ const summaryDetails = (kind, rows, id) => {
         : '<span class="muted">No situation entry; time was excused by evaluation.</span>';
       return [esc(r.date), esc(weekday(r.date)), times, `<span class="badge tone-excused">${hm(r.excused)}</span>`];
     });
-  } else {
+  } else if (kind === 'overtime') {
     head = ['Date', 'Weekday', 'Overtime entries', 'Credited overtime'];
     body = matching.map(r => {
       const entries = dayEntries(r.date, 'overtime');
@@ -191,19 +202,33 @@ const summaryDetails = (kind, rows, id) => {
         : '<span class="muted">No overtime entry found.</span>';
       return [esc(r.date), esc(weekday(r.date)), times, `<span class="badge tone-overtime">${hm(r.overtime)}</span>`];
     });
+  } else {
+    head = ['Date', 'Weekday', 'Expected workday', 'Punch records', 'Status'];
+    body = matching.map(r => {
+      const count = db.punches.filter(p => p.id === id && p.date === r.date).length;
+      return [esc(r.date), esc(weekday(r.date)), r.off ? 'No' : r.currentDay ? 'Current day' : 'Yes',
+        count ? `${count} punch${count === 1 ? '' : 'es'}` : 'No record',
+        count ? '<span class="badge approved">Recorded</span>' : r.off
+          ? '<span class="badge neutral">Day off</span>' : r.currentDay
+            ? '<span class="badge neutral">In progress</span>' : '<span class="badge tone-missed">No attendance record</span>'];
+    });
   }
-  const titles = { delay: 'Delay details', missed: 'Missed-day details', excused: 'Excused-time details', overtime: 'Overtime details' };
+  const titles = { delay: 'Delay details', missed: 'Missed-day details', excused: 'Excused-time details',
+    overtime: 'Overtime details', attendance: 'Expected and recorded attendance days' };
   return `<section class="card summary-detail" id="summary-details" aria-live="polite">
     <div class="summary-detail-heading"><h2>${titles[kind]}</h2><button type="button" class="alt small" data-close-summary aria-label="Close details">Close</button></div>
     ${table(head, body)}
   </section>`;
 };
 const summary = (rows, id) => {
+  const expected = rows.filter(row => !row.off).length;
+  const recorded = rows.filter(row => db.punches.some(punch => punch.id === id && punch.date === row.date)).length;
   const cards = [
     ['delay', 'Delay', hm(total(rows, 'delay')), 'tone-delay'],
     ['missed', 'Missed days', String(total(rows, 'missed')), 'tone-missed'],
     ['excused', 'Excused time', hm(total(rows, 'excused')), 'tone-excused'],
-    ['overtime', 'Overtime', hm(total(rows, 'overtime')), 'tone-overtime']
+    ['overtime', 'Overtime', hm(total(rows, 'overtime')), 'tone-overtime'],
+    ['attendance', 'Attendance days · recorded / expected', `${recorded} / ${expected}`, 'tone-attendance']
   ];
   return `<div class="stats">${cards.map(([kind, label, value, tone]) =>
     `<button type="button" class="stat ${tone}" data-summary="${kind}" aria-expanded="${openSummary === kind}" aria-controls="summary-details">
@@ -223,16 +248,25 @@ const table = (head, body) => `<div class="card table-card"><div class="table-sc
   <tbody>${body.length ? body.map(row => {
     const cells = Array.isArray(row) ? row : row.cells;
     const className = Array.isArray(row) ? '' : row.className;
-    return `<tr class="${className}">${cells.map(c => `<td>${c}</td>`).join('')}</tr>`;
+    const date = Array.isArray(row) ? '' : row.date || '';
+    return `<tr class="${className}" ${date ? `data-date="${esc(date)}"` : ''}>${cells.map(c => `<td>${c}</td>`).join('')}</tr>`;
   }).join('')
     : `<tr><td class="empty-state" colspan="${head.length}">No records to show for this selection.</td></tr>`}</tbody>
 </table></div></div>`;
 const cells = r => ({ Date: r.date, Weekday: weekday(r.date), In: clock(r.in), Out: clock(r.out), Notes: r.notes,
-  Delay: hm(r.delay), 'Missed day': r.missed, Excused: hm(r.excused), Overtime: hm(r.overtime),
+  'Expected workday': r.off ? 'No' : 'Yes', 'Attendance record exists': r.in === undefined ? 'No' : 'Yes',
+  Delay: hm(r.delay), 'Missed day': r.missed,
+  'Forgotten punch': r.forgotPunch ? r.forgotPunchAllowance ? 'Monthly allowance' : 'Half-day penalty' : '',
+  'Forgotten-punch deduction (days)': r.forgottenPunchDeduction,
+  'Penalty excluded by admin': r.excludedPenalty ? 'Yes' : 'No',
+  Excused: hm(r.excused), Overtime: hm(r.overtime),
   Status: r.off ? 'Day off' : r.incomplete ? 'Incomplete' : '' });
-const dayTable = (id, rows) => table(
-  ['Date', 'Weekday', 'Device punches', 'Delay', 'Missed day', 'Situation / description', 'Excused', 'Overtime / description', 'Credited overtime', 'Manager decisions'],
-  rows.map(r => {
+const dayTable = (id, rows) => {
+  const canExclude = me?.role === 'admin' && view === 'Reports';
+  const head = [...(canExclude && selectionMode ? ['Select'] : []), 'Date', 'Weekday', 'Device punches',
+    'Delay', 'Missed day / punch', 'Situation / description', 'Excused', 'Overtime / description',
+    'Credited overtime', 'Manager decisions'];
+  const body = rows.map(r => {
     const evaluation = db.evals[evalKey(id, r.date)];
     const dayDecisions = decisionsFor(evaluation, r.date);
     const dayEntries = db.entries.filter(e => e.id === id && e.date === r.date
@@ -259,14 +293,22 @@ const dayTable = (id, rows) => table(
       dayDecisions.attendance ? `<span class="ledger-entry"><strong>Attendance / situations</strong>${decisionStatus(dayDecisions.attendance)}</span>` : '',
       dayDecisions.overtime ? `<span class="ledger-entry"><strong>Overtime</strong>${decisionStatus(dayDecisions.overtime)}</span>` : ''
     ].filter(Boolean).join('') || '—';
-    const missedStatus = r.missed
+    const missedStatus = r.excludedPenalty
+      ? '<span class="badge neutral">Penalty excluded by admin</span>'
+      : r.forgotPunch
+        ? `<span class="badge ${r.forgotPunchAllowance ? 'approved' : 'tone-missed'}">${r.forgotPunchAllowance ? 'Forgotten punch · monthly allowance' : 'Forgotten punch · ½ day'}</span>${decisionStatus(dayDecisions.attendance)}`
+      : r.missed
       ? `<span class="badge tone-missed">Missed</span>${decisionStatus(dayDecisions.attendance)}`
       : r.in === undefined && !r.off && dayDecisions.attendance === 'approve'
         ? '<span class="badge tone-excused">Missed · Approved</span>'
       : '—';
     return {
-      className: `ledger-row ${tone}`,
+      className: `ledger-row ${tone} ${selectedDays.has(r.date) ? 'selected-ledger-row' : ''}`,
+      date: r.date,
       cells: [
+        ...(canExclude && selectionMode
+          ? [`<input type="checkbox" class="day-select" data-attendance-date="${esc(r.date)}" aria-label="Select ${esc(r.date)}" ${selectedDays.has(r.date) ? 'checked' : ''}>`]
+          : []),
         `<span class="ledger-date">${esc(r.date)}</span>`,
         `${esc(weekday(r.date))}${r.currentDay ? '<span class="ledger-substatus">Current day · totals finalize tomorrow</span>' : r.off ? '<span class="ledger-substatus">Day off</span>' : r.incomplete ? '<span class="ledger-substatus">Incomplete</span>' : ''}`,
         punchDetails,
@@ -279,16 +321,30 @@ const dayTable = (id, rows) => table(
         decisions
       ]
     };
-  })
-);
+  });
+  const selectionTools = canExclude ? `<div class="selection-tools card">
+    <div><strong>${selectionMode ? `${selectedDays.size} day${selectedDays.size === 1 ? '' : 's'} selected` : 'Exclude attendance penalties'}</strong>
+      <span class="muted">${selectionMode ? 'Only calculated delay, missed-day, and forgotten-punch penalties change. Device punches and entries are kept.' : 'Long-press a day row to start selecting days.'}</span></div>
+    ${selectionMode ? `<button type="button" class="danger small" data-do="excludePenalties" ${selectedDays.size ? '' : 'disabled'}>Exclude selected penalties</button>
+      <button type="button" class="alt small" data-do="restorePenalties" ${selectedDays.size ? '' : 'disabled'}>Restore selected penalties</button>
+      <button type="button" class="alt small" data-do="cancelDaySelection">Cancel</button>` : ''}
+  </div>` : '';
+  return selectionTools + table(head, body);
+};
 const salaryDeductions = () => `<section class="salary-deductions">
-  <div class="report-section-heading"><div><h2 class="section-heading">Salary delay deductions</h2><p class="muted">Every started 15 minutes of calculated delay equals ¼ day. Missed days are shown separately.</p></div></div>
-  ${table(['Employee', 'Calculated delay', 'Missed days (separate)', 'Salary deduction'], staff().map(employee => {
+  <div class="report-section-heading"><div><h2 class="section-heading">Salary deductions</h2><p class="muted">Every started 15 minutes of delay equals ¼ day. Later incomplete-punch days equal ½ day; the first incomplete-punch day in each 25th–24th cycle is forgiven. Full missed days are listed separately.</p></div></div>
+  ${table(['Employee', 'Expected workdays', 'Days with punches', 'Delay deduction', 'Forgotten-punch deduction', 'Missed days (separate)', 'Total deduction'], staff().map(employee => {
     const rows = report(employee.id);
     const delayMinutes = total(rows, 'delay');
-    const deduction = salaryDeductionDays(delayMinutes);
-    return [esc(employee.name), hm(delayMinutes), String(total(rows, 'missed')),
-      `<span class="badge ${deduction ? 'tone-delay' : 'neutral'}">${deduction.toFixed(2)} day${deduction === 1 ? '' : 's'}</span>`];
+    const delayDeduction = salaryDeductionDays(delayMinutes);
+    const forgottenDeduction = total(rows, 'forgottenPunchDeduction');
+    const missedDays = total(rows, 'missed');
+    const totalDeduction = delayDeduction + forgottenDeduction;
+    const expected = rows.filter(row => !row.off).length;
+    const recorded = rows.filter(row => db.punches.some(punch => punch.id === employee.id && punch.date === row.date)).length;
+    return [esc(employee.name), String(expected), String(recorded), `${delayDeduction.toFixed(2)} day(s)`,
+      `${forgottenDeduction.toFixed(2)} day(s)`, String(missedDays),
+      `<span class="badge ${totalDeduction ? 'tone-delay' : 'neutral'}">${totalDeduction.toFixed(2)} day${totalDeduction === 1 ? '' : 's'}</span>`];
   }))}
 </section>`;
 const range = () => `<div class="range-row">
@@ -411,6 +467,58 @@ const entriesTable = (entries, canDelete = false) => table(
     ...(canDelete ? [`<button class="danger small" data-do="deleteEntry" data-entry="${esc(e.key)}" aria-label="Delete ${esc(e.type)} for ${esc(e.date)}">Delete</button>`] : [])
   ])
 );
+const emailReportsPage = () => {
+  if (!window.desktopAPI) return pageHeading('Email attendance reports', 'Available in the Windows desktop app.')
+    + '<div class="card empty-state">Open the Windows desktop application to configure and send attendance reports.</div>';
+  const employees = staff();
+  const status = emailMessage ? `<div class="notice email-message" role="status">${esc(emailMessage)}</div>` : '';
+  const rows = employees.map(employee => {
+    const config = mailSettings.employees?.[employee.id] || {};
+    return [
+      `<strong>${esc(employee.name)}</strong><span class="ledger-substatus">${esc(employee.employeeId || employee.id)}</span>`,
+      `<input class="email-recipient" type="email" data-employee="${esc(employee.id)}" value="${esc(config.to || '')}" placeholder="employee@example.com" aria-label="Recipient email for ${esc(employee.name)}">`,
+      `<input class="email-manager-cc" type="email" data-employee="${esc(employee.id)}" value="${esc(config.cc || '')}" placeholder="manager@example.com" aria-label="Manager CC for ${esc(employee.name)}">`,
+      `<button type="button" class="small" data-do="sendAttendanceEmail" data-employee="${esc(employee.id)}">Send report</button>`
+    ];
+  });
+  return pageHeading('Email attendance reports', 'Configure a Workspace sender and send each employee their selected-period attendance details.')
+    + status
+    + `<section class="card form-card email-settings">
+      <div class="field"><label for="mail-sender">WORKSPACE SENDER ADDRESS</label><input id="mail-sender" type="email" value="${esc(mailSettings.sender || '')}" placeholder="attendance@company.com" autocomplete="off"></div>
+      <div class="field grow"><label for="mail-app-password">GOOGLE APP PASSWORD</label><input id="mail-app-password" type="password" placeholder="${mailSettings.passwordConfigured ? 'Saved securely; blank keeps the current password' : 'Enter the Workspace App Password'}" autocomplete="new-password"></div>
+      <div class="device-actions"><button type="button" data-do="saveEmailSettings">Save email settings</button><button type="button" class="alt" data-do="clearEmailPassword" ${mailSettings.passwordConfigured ? '' : 'disabled'}>Forget saved password</button></div>
+      <p class="muted email-help">Mail is sent directly by the desktop app over TLS. The App Password is encrypted in this Windows user profile and is never returned to this page or sent to Firestore. Administrator verification uses the local Firebase service-account file selected under Fingerprint devices.</p>
+      <span class="badge ${mailSettings.passwordConfigured ? 'approved' : 'neutral'}">${mailSettings.passwordConfigured ? 'App Password saved securely' : 'App Password required to send'}</span>
+    </section>
+    <div class="card toolbar email-period">
+      <div class="field"><label for="email-from">REPORT FROM</label><input id="email-from" type="date" min="${RETENTION_START}" max="${TODAY}" value="${esc(emailFrom)}"></div>
+      <div class="field"><label for="email-to">REPORT TO</label><input id="email-to" type="date" min="${RETENTION_START}" max="${TODAY}" value="${esc(emailTo)}"></div>
+      <p class="muted">Each email includes expected-versus-recorded attendance days, the deduction breakdown, and the employee’s daily punches, delay, missed-day/incomplete-punch status, situations, overtime, and manager decisions.</p>
+    </div>
+    <h2 class="section-heading">Employee recipients</h2>
+    ${table(['Employee', 'Recipient', 'Manager CC', 'Action'], rows)}`;
+};
+async function updatePenaltyExclusions(exclude) {
+  if (me?.role !== 'admin' || !who) throw new Error('Sign in as an administrator and select an employee first.');
+  const dates = [...selectedDays].sort();
+  if (!dates.length) throw new Error('Select at least one attendance day.');
+  const verb = exclude ? 'exclude calculated penalties for' : 'restore calculated penalties for';
+  if (!confirm(`This will ${verb} ${dates.length} selected day${dates.length === 1 ? '' : 's'}. Punch records and entered situations/overtime will not be deleted. Continue?`)) return;
+  for (let index = 0; index < dates.length; index += 400) {
+    const batch = store.batch();
+    dates.slice(index, index + 400).forEach(date => {
+      const ref = store.collection('attendanceAdjustments').doc(`${who}_${date}`);
+      if (exclude) batch.set(ref, {
+        uid: who, date, excludePenalty: true,
+        updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+      });
+      else batch.delete(ref);
+    });
+    await batch.commit();
+  }
+  selectedDays.clear();
+  selectionMode = false;
+}
 const views = {
   'Add time': () => pageHeading('Add a time entry', 'Record a situation or overtime period for a specific day.')
     + `<div class="card form-card">
@@ -483,6 +591,7 @@ const views = {
     + (showDeductions ? salaryDeductions() : '')
     + summary(report(who), who) + `<div class="report-section-heading"><h2 class="section-heading">Attendance details</h2><span class="report-period">${esc(from)} – ${esc(to)}</span></div>` + dayTable(who, report(who)),
   'Fingerprint devices': deviceSyncPage,
+  'Email reports': emailReportsPage,
   'Import and holidays': () => pageHeading('Data and holidays', 'Import fingerprint attendance records and maintain company holidays.')
     + `<h2 class="section-heading">Import punch records</h2><div class="card toolbar"><div class="field grow"><label for="file">EXCEL WORKBOOK (.XLSX)</label><input type="file" id="file" accept=".xlsx"></div><button data-do="template" class="alt">Download template</button></div>
     <h2 class="section-heading">Company holidays</h2><div class="card toolbar"><div class="field"><label for="hol">HOLIDAY DATE</label><input type="date" id="hol"></div><button data-do="holiday">Add holiday</button></div>
@@ -490,7 +599,7 @@ const views = {
 };
 function render() {
   const own = me.role === 'employee' || (me.role === 'manager' && me.employeeId);
-  const tabs = me.role === 'admin' ? ['Reports', ...(window.desktopAPI ? ['Fingerprint devices'] : []), 'Import and holidays']
+  const tabs = me.role === 'admin' ? ['Reports', ...(window.desktopAPI ? ['Fingerprint devices', 'Email reports'] : []), 'Import and holidays']
     : [...(own ? ['Add time', 'My time'] : []), ...(me.role === 'manager' ? ['My team', 'Evaluation'] : [])];
   if (!tabs.includes(view)) view = tabs[0];
   const pending = Object.entries(db.evals).filter(([key, evaluation]) =>
@@ -507,6 +616,75 @@ function render() {
 }
 const actions = {
   logout: () => auth.signOut().then(() => location.reload()),
+  async saveEmailSettings() {
+    const employees = {};
+    document.querySelectorAll('.email-recipient').forEach(input => {
+      const uid = input.dataset.employee;
+      employees[uid] = { ...(employees[uid] || {}), to: input.value.trim() };
+    });
+    document.querySelectorAll('.email-manager-cc').forEach(input => {
+      const uid = input.dataset.employee;
+      employees[uid] = { ...(employees[uid] || {}), cc: input.value.trim() };
+    });
+    mailSettings = await window.desktopAPI.saveEmailSettings({
+      adminToken: await deviceAdminToken(),
+      sender: $('#mail-sender').value.trim(),
+      appPassword: $('#mail-app-password').value,
+      employees
+    });
+    emailMessage = 'Sender and employee email addresses were saved on this computer. The App Password is encrypted.';
+  },
+  async clearEmailPassword() {
+    if (!mailSettings.passwordConfigured) return;
+    if (!confirm('Forget the encrypted Google App Password saved in this Windows user profile?')) return;
+    mailSettings = await window.desktopAPI.clearEmailPassword({ adminToken: await deviceAdminToken() });
+    emailMessage = 'The saved App Password was removed from this computer.';
+  },
+  async sendAttendanceEmail(el) {
+    const employee = person(el.dataset.employee);
+    if (!employee) throw new Error('Select an employee before sending an attendance report.');
+    if (!emailFrom || !emailTo || emailFrom > emailTo || emailFrom < RETENTION_START || emailTo > TODAY) {
+      throw new Error(`Choose a valid report range within the retained attendance period (${RETENTION_START} through ${TODAY}).`);
+    }
+    await actions.saveEmailSettings();
+    const rows = report(employee.id, emailFrom, emailTo).map(row => {
+      const evaluation = db.evals[evalKey(employee.id, row.date)];
+      const decisions = decisionsFor(evaluation, row.date);
+      const entries = db.entries.filter(entry => entry.id === employee.id && entry.date === row.date
+        && (!evaluation || entry.at <= evaluation.at));
+      const formatEntries = type => entries.filter(entry => entry.type === type)
+        .map(entry => ({ from: entry.from, to: entry.to, note: entry.note || '' }));
+      const punches = db.punches.filter(punch => punch.id === employee.id && punch.date === row.date)
+        .sort((left, right) => left.time.localeCompare(right.time))
+        .map(punch => ({ time: punch.time, site: punch.site || '' }));
+      return {
+        date: row.date, weekday: weekday(row.date), punches,
+        expectedWorkday: !row.off,
+        delayMinutes: row.delay, missedDays: row.missed,
+        forgottenPunch: row.forgotPunch,
+        forgottenPunchAllowance: row.forgotPunchAllowance,
+        forgottenPunchDeduction: row.forgottenPunchDeduction,
+        excludedPenalty: row.excludedPenalty,
+        excusedMinutes: row.excused, overtimeMinutes: row.overtime,
+        situations: formatEntries('situation'), overtimeEntries: formatEntries('overtime'),
+        attendanceDecision: decisions.attendance, overtimeDecision: decisions.overtime,
+        evaluationStatus: evaluation?.status || ''
+      };
+    });
+    const result = await window.desktopAPI.sendAttendanceEmail({
+      adminToken: await deviceAdminToken(),
+      employeeUid: employee.id,
+      employeeName: employee.name,
+      employeeId: employee.employeeId || employee.id,
+      from: emailFrom,
+      to: emailTo,
+      rows
+    });
+    emailMessage = `Attendance report sent to ${result.recipient}; the employee’s manager was copied.`;
+  },
+  excludePenalties() { return updatePenaltyExclusions(true); },
+  restorePenalties() { return updatePenaltyExclusions(false); },
+  cancelDaySelection() { selectedDays.clear(); selectionMode = false; },
   async selectDeviceCredential() {
     const selected = await window.desktopAPI.selectServiceAccount();
     if (!selected) return;
@@ -768,10 +946,33 @@ document.addEventListener('click', async e => {
     } else if (el.hasAttribute('data-close-summary')) {
       openSummary = '';
       render();
-    } else if (el.dataset.tab) { view = el.dataset.tab; openSummary = ''; render(); }
+    } else if (el.dataset.tab) {
+      view = el.dataset.tab;
+      openSummary = '';
+      selectedDays.clear();
+      selectionMode = false;
+      if (view === 'Email reports' && window.desktopAPI) {
+        mailSettings = await window.desktopAPI.getEmailSettings({ adminToken: await deviceAdminToken() });
+        emailMessage = '';
+      }
+      render();
+    }
     else if (el.dataset.do) { await actions[el.dataset.do](el); if (!['logout', 'export', 'template'].includes(el.dataset.do)) await load(); }
   } catch (err) { alert(err.message); }
 });
+document.addEventListener('pointerdown', event => {
+  if (me?.role !== 'admin' || view !== 'Reports' || selectionMode || event.button !== 0) return;
+  const row = event.target.closest?.('tr.ledger-row[data-date]');
+  if (!row || event.target.closest('button, input, select, a')) return;
+  clearTimeout(longPressTimer);
+  longPressTimer = setTimeout(() => {
+    selectionMode = true;
+    selectedDays.add(row.dataset.date);
+    render();
+  }, 650);
+});
+['pointerup', 'pointercancel', 'pointerleave'].forEach(type =>
+  document.addEventListener(type, () => clearTimeout(longPressTimer)));
 document.addEventListener('submit', async event => {
   if (!['employee-create-form', 'signin-form'].includes(event.target.id)) return;
   event.preventDefault();
@@ -786,15 +987,27 @@ document.addEventListener('submit', async event => {
 });
 document.addEventListener('change', e => {
   const { id, value, files } = e.target;
+  if (e.target.matches('.day-select')) {
+    if (e.target.checked) selectedDays.add(e.target.dataset.attendanceDate);
+    else selectedDays.delete(e.target.dataset.attendanceDate);
+    render();
+    return;
+  }
   if (id === 'file') return importFile(files[0]);
   if (id === 'me') me = person(value); else if (id === 'who') who = value;
   else if (id === 'from') from = value; else if (id === 'to') to = value;
+  else if (id === 'email-from') { emailFrom = value; return; }
+  else if (id === 'email-to') { emailTo = value; return; }
   else if (id === 'device-period') devicePeriod = value;
   else if (id === 'device-from') deviceStart = value;
   else if (id === 'device-to') deviceEnd = value;
   else if (id === 'fetch-device') selectedDeviceId = value;
   else if (e.target.matches('select[data-k][data-d][data-category]')) return;
   else return;
+  if (id === 'who' || id === 'from' || id === 'to') {
+    selectionMode = false;
+    selectedDays.clear();
+  }
   openSummary = '';
   render();
 });

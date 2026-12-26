@@ -55,5 +55,8 @@
   },
   "overrides": {
     "tar": "8.0.2"
+  },
+  "dependencies": {
+    "nodemailer": "^11.4.0"
   }
 }

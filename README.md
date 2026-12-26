@@ -15,13 +15,22 @@ Firestore for accounts and data, and exports attendance reports to Excel.
 - **Administrators** can select an employee and date range to view the same attendance
   ledger as employees, including each retained punch and clickable time-summary details.
   They can also import fingerprint punches from an Excel file, add holidays, start/reopen
-  manager evaluations, and export reports.
+  manager evaluations, and export reports. In admin reports, admins can long-press/select
+  days to exclude or restore calculated delay, missed-day, and
+  incomplete-punch penalties. These adjustments never delete the original punches or
+  employee-entered situations/overtime. A fifth report tile compares expected workdays
+  with distinct days on which attendance punches exist.
 - **Attendance calculations** combine punches, deduplicate punches within 60 minutes,
   count delay minutes only after 09:15 and early-leaving minutes only before 16:30,
   treat Friday and Saturday as days off, and use cycles from the 25th through the 24th.
   The admin report can calculate salary deductions for all employees: each started
-  15-minute block of accumulated delay equals a quarter day. Missed days are listed
-  separately and are not added to that delay-based deduction.
+  15-minute block of accumulated delay equals a quarter day. The first scheduled day
+  with exactly one punch in each 25th–24th cycle is forgiven; later one-punch days add
+  half a day each. A day with no punches remains a full missed day and does not consume
+  the incomplete-punch allowance. The salary view lists delay and forgotten-punch deductions
+  in its total and shows full missed-day counts separately, preserving the existing
+  missed-day treatment. Managers' approved incomplete-punch requests and admin penalty
+  exclusions waive that incomplete-punch deduction.
 - **Manager evaluations** notify managers in the app when the administrator starts a
   review. Managers make separate attendance/situation and overtime decisions, which
   employees can see in their daily attendance table. Initial reviews close at 5:00 PM
@@ -36,8 +45,13 @@ Firestore for accounts and data, and exports attendance reports to Excel.
   separate administrator-only fingerprint-device page. It can save device connections
   on the local computer, test connections, discover device users, provision Firebase
   employee accounts with an administrator-selected service-account file, and fetch
-  punch records for a chosen date period. GitHub Actions builds a Windows installer;
-  the Android app is not included in this build.
+  punch records for a chosen date period. Its administrator-only Email reports page
+  sends attendance summaries to employee addresses with their manager copied. It sends
+  directly from the desktop app through Google Workspace SMTP over TLS. Email recipients
+  and the sender's App Password are local to the Windows user profile; the password is
+  encrypted with Electron secure storage and is not sent to Firestore or included in
+  the installer. GitHub Actions builds a Windows installer; the Android app is not
+  included in this build.
 
 The browser app is made up of `index.html`, `app.js`, `calc.js`, and the company logos
 in `assets/`. The login screen alternates between GATEWORX and GateLock; after sign-in,
@@ -60,6 +74,10 @@ Employees may create their own situation and overtime entries and delete their o
 Administrators can delete any entry. Managers can view their team's entries but cannot
 delete entries created by other users. The app's Delete button will only work after rules
 allowing an employee to delete their own entry have been published.
+
+The rules also allow each employee and their manager to read that employee's
+`attendanceAdjustments`; only administrators can create, edit, or remove those penalty
+exclusions. Publish this file in Firebase Console before using the new report controls.
 
 ## Run locally
 
@@ -93,6 +111,19 @@ directory; the file is not copied into the installer, sent to GitHub, or include
 repository. Device communication keys are encrypted using the operating system's
 Electron secure storage. Devices must be reachable from the Windows computer over the
 local network and use a ZK-compatible protocol supported by `pyzk`.
+
+To enable **Email reports**, the Workspace administrator must permit SMTP access for the
+chosen sender account. Enable 2-Step Verification for that account and allow App Passwords
+in the Workspace security policy. From the sender's Google Account security settings,
+create an App Password for the desktop app; enter the sender address and App Password in
+**Email reports**. The App Password is encrypted locally and is never shown again. Enter
+each employee's recipient email and their manager's email in the matching **Manager CC**
+field, choose a report date range, and use **Send report**. The recipient and manager CC
+must both be valid before sending. The sender address must be the authenticated Workspace
+account or a Workspace-authorized “Send mail as” alias. If Workspace does not offer App Passwords for the
+account or blocks SMTP, an administrator must change that policy or a different mail
+authentication method would need to be implemented; do not use the account's normal
+Google password.
 
 **Sync users** discovers users on the selected device and compares their device IDs with
 existing Firestore `employeeId` values. For unmatched device users, choose **Create

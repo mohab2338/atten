@@ -1,4 +1,5 @@
 const { app, BrowserWindow, dialog, ipcMain, safeStorage } = require('electron');
+const nodemailer = require('nodemailer');
 const { spawn } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -18,7 +19,9 @@ let appOrigin;
 const settingsPath = () => path.join(app.getPath('userData'), 'device-settings.json');
 function readSettings() {
   try {
-    return JSON.parse(fs.readFileSync(settingsPath(), 'utf8'));
+    const settings = JSON.parse(fs.readFileSync(settingsPath(), 'utf8'));
+    settings.devices ||= [];
+    return settings;
   } catch (error) {
     if (error.code === 'ENOENT') return { devices: [], serviceAccountPath: '' };
     throw error;
@@ -40,6 +43,175 @@ function publicDevices(settings) {
     port: device.port,
     hasCommKey: Boolean(device.commKeyEncrypted)
   }));
+}
+const emailAddressPattern = /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;
+const validEmailAddress = value => typeof value === 'string' && value.length <= 254 && emailAddressPattern.test(value);
+const mailPreferences = settings => settings.emailReports || { sender: '', employees: {}, smtpPasswordEncrypted: '' };
+function publicMailPreferences(preferences) {
+  return {
+    sender: preferences.sender || '',
+    passwordConfigured: Boolean(preferences.smtpPasswordEncrypted),
+    employees: preferences.employees || {}
+  };
+}
+function validateMailPreferences(input) {
+  const sender = String(input.sender ?? '').trim();
+  if (!validEmailAddress(sender)) throw new Error('Enter a valid Workspace sender email address.');
+  if (!input.employees || typeof input.employees !== 'object' || Array.isArray(input.employees)
+    || Object.keys(input.employees).length > 1000) throw new Error('The employee email configuration is invalid.');
+  const employees = {};
+  Object.entries(input.employees).forEach(([uid, config]) => {
+    if (!uid || uid.length > 128 || !config || typeof config !== 'object' || Array.isArray(config)) {
+      throw new Error('An employee email configuration is invalid.');
+    }
+    const to = String(config.to ?? '').trim();
+    const cc = String(config.cc ?? '').trim();
+    if ((to && !validEmailAddress(to)) || (cc && !validEmailAddress(cc))) {
+      throw new Error('Enter a valid recipient and manager CC email address for each configured employee.');
+    }
+    employees[uid] = { to, cc };
+  });
+  return { sender, employees };
+}
+function encryptMailPassword(value) {
+  if (!safeStorage.isEncryptionAvailable()) throw new Error('Secure local storage is unavailable; the App Password was not saved.');
+  const password = String(value).replace(/\s/g, '');
+  if (password.length < 8 || password.length > 128) throw new Error('Enter a valid Google Workspace App Password.');
+  return safeStorage.encryptString(password).toString('base64');
+}
+function dateString(value) {
+  return typeof value === 'string' && /^\d{4}-\d\d-\d\d$/.test(value)
+    && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
+}
+function escapedHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, character => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  })[character]);
+}
+function formatMinutes(value) {
+  const minutes = Math.max(0, Math.round(value));
+  return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, '0')}m`;
+}
+function validateEmailReport(input) {
+  if (!input || typeof input !== 'object' || !/^[\w-]{1,128}$/.test(String(input.employeeUid ?? ''))) {
+    throw new Error('Select a valid employee to send a report.');
+  }
+  if (!dateString(input.from) || !dateString(input.to) || input.from > input.to) {
+    throw new Error('The attendance report date range is invalid.');
+  }
+  const employeeName = String(input.employeeName ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
+  const employeeId = String(input.employeeId ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
+  if (!employeeName || employeeName.length > 120 || !employeeId || employeeId.length > 128) {
+    throw new Error('The employee name or ID is invalid.');
+  }
+  if (!Array.isArray(input.rows) || input.rows.length > 130) throw new Error('The attendance report has an invalid number of rows.');
+  const rows = input.rows.map(row => {
+    if (!row || !dateString(row.date) || row.date < input.from || row.date > input.to
+      || typeof row.expectedWorkday !== 'boolean' || !Array.isArray(row.punches)
+      || !Array.isArray(row.situations) || !Array.isArray(row.overtimeEntries)) {
+      throw new Error('The attendance report contains an invalid daily record.');
+    }
+    ['delayMinutes', 'missedDays', 'forgottenPunchDeduction', 'excusedMinutes', 'overtimeMinutes'].forEach(key => {
+      if (!Number.isFinite(row[key]) || row[key] < 0 || row[key] > 1440) {
+        throw new Error('The attendance report contains an invalid calculated value.');
+      }
+    });
+    if (!Number.isInteger(row.missedDays) || row.missedDays > 1
+      || ![0, 0.5].includes(row.forgottenPunchDeduction)) {
+      throw new Error('The attendance report contains an invalid missed-day or incomplete-punch deduction.');
+    }
+    const validateEntries = entries => entries.map(entry => {
+      if (!entry || typeof entry.from !== 'string' || typeof entry.to !== 'string'
+        || entry.from.length > 20 || entry.to.length > 20 || String(entry.note ?? '').length > 1000) {
+        throw new Error('The attendance report contains an invalid time entry.');
+      }
+      return { from: entry.from, to: entry.to, note: String(entry.note ?? '') };
+    });
+    const punches = row.punches.map(punch => {
+      if (!punch || typeof punch.time !== 'string' || punch.time.length > 20 || String(punch.site ?? '').length > 80) {
+        throw new Error('The attendance report contains an invalid punch.');
+      }
+      return { time: punch.time, site: String(punch.site ?? '') };
+    });
+    return {
+      date: row.date, weekday: String(row.weekday ?? '').slice(0, 20),
+      expectedWorkday: row.expectedWorkday, punches,
+      delayMinutes: row.delayMinutes, missedDays: row.missedDays,
+      forgottenPunch: Boolean(row.forgottenPunch),
+      forgottenPunchAllowance: Boolean(row.forgottenPunchAllowance),
+      forgottenPunchDeduction: row.forgottenPunchDeduction,
+      excludedPenalty: Boolean(row.excludedPenalty),
+      excusedMinutes: row.excusedMinutes, overtimeMinutes: row.overtimeMinutes,
+      situations: validateEntries(row.situations),
+      overtimeEntries: validateEntries(row.overtimeEntries),
+      attendanceDecision: String(row.attendanceDecision ?? '').slice(0, 20),
+      overtimeDecision: String(row.overtimeDecision ?? '').slice(0, 20),
+      evaluationStatus: String(row.evaluationStatus ?? '').slice(0, 20)
+    };
+  });
+  const delayMinutes = rows.reduce((sum, row) => sum + row.delayMinutes, 0);
+  const summary = {
+    expectedWorkdays: rows.filter(row => row.expectedWorkday).length,
+    daysWithPunchRecords: rows.filter(row => row.punches.length > 0).length,
+    delayDeductionDays: Math.ceil(delayMinutes / 15) * 0.25,
+    forgottenPunchDeductionDays: rows.reduce((sum, row) => sum + row.forgottenPunchDeduction, 0),
+    missedDays: rows.reduce((sum, row) => sum + row.missedDays, 0)
+  };
+  summary.totalDeductionDays = summary.delayDeductionDays + summary.forgottenPunchDeductionDays;
+  return { employeeUid: input.employeeUid, employeeName, employeeId, from: input.from, to: input.to, rows, summary };
+}
+function attendanceEmailHtml(report) {
+  const decision = value => value === 'approve' ? 'Approved' : value === 'reject' ? 'Rejected' : 'Not reviewed';
+  const cell = content => `<td style="padding:8px;border:1px solid #dce5e5;vertical-align:top">${content}</td>`;
+  const details = entries => entries.length
+    ? entries.map(entry => `${escapedHtml(entry.from)}–${escapedHtml(entry.to)}${entry.note ? ` — ${escapedHtml(entry.note)}` : ''}`).join('<br>')
+    : '—';
+  const rows = report.rows.map(row => {
+    const punches = row.punches.length
+      ? row.punches.map(punch => `${escapedHtml(punch.time)}${punch.site ? ` (${escapedHtml(punch.site)})` : ''}`).join(', ')
+      : 'No punches';
+    const punchStatus = row.excludedPenalty ? 'Penalty excluded by admin'
+      : row.forgottenPunch ? row.forgottenPunchAllowance ? 'Forgotten punch · monthly allowance'
+        : `Forgotten punch · ${row.forgottenPunchDeduction} day deduction`
+        : row.missedDays ? `${row.missedDays} missed day(s)` : '—';
+    return `<tr>${[
+      escapedHtml(row.date), escapedHtml(row.weekday), punches, formatMinutes(row.delayMinutes),
+      punchStatus, details(row.situations), formatMinutes(row.excusedMinutes),
+      details(row.overtimeEntries), formatMinutes(row.overtimeMinutes),
+      `Attendance: ${decision(row.attendanceDecision)}<br>Overtime: ${decision(row.overtimeDecision)}`
+    ].map(cell).join('')}</tr>`;
+  }).join('');
+  return `<!doctype html><html><body style="font-family:Arial,sans-serif;color:#253746">
+    <h2>Attendance report — ${escapedHtml(report.employeeName)}</h2>
+    <p>Employee ID: <strong>${escapedHtml(report.employeeId)}</strong><br>Period: ${escapedHtml(report.from)} – ${escapedHtml(report.to)}</p>
+    <p>Expected workdays: <strong>${report.summary.expectedWorkdays}</strong> · Days with punch records: <strong>${report.summary.daysWithPunchRecords}</strong> · Missed days (separate): <strong>${report.summary.missedDays}</strong><br>
+      Delay deduction: ${report.summary.delayDeductionDays.toFixed(2)} days · Forgotten-punch deduction: ${report.summary.forgottenPunchDeductionDays.toFixed(2)} days · <strong>Total deduction: ${report.summary.totalDeductionDays.toFixed(2)} days</strong></p>
+    <table style="border-collapse:collapse;width:100%;font-size:13px">
+      <thead><tr style="background:#edf5f4">${['Date', 'Weekday', 'Device punches', 'Delay', 'Missed / incomplete', 'Situations', 'Excused', 'Overtime entries', 'Credited overtime', 'Manager decisions']
+    .map(title => `<th style="padding:9px;border:1px solid #dce5e5;text-align:left">${title}</th>`).join('')}</tr></thead>
+      <tbody>${rows || '<tr><td colspan="10" style="padding:12px">No attendance records were available for this period.</td></tr>'}</tbody>
+    </table>
+  </body></html>`;
+}
+function attendanceEmailText(report) {
+  const decision = value => value === 'approve' ? 'Approved' : value === 'reject' ? 'Rejected' : 'Not reviewed';
+  const entryText = entries => entries.length
+    ? entries.map(entry => `${entry.from}-${entry.to}${entry.note ? ` — ${entry.note}` : ''}`).join('; ')
+    : '—';
+  const rows = report.rows.map(row => [
+    `${row.date} (${row.weekday})`,
+    `Punches: ${row.punches.length ? row.punches.map(punch => `${punch.time}${punch.site ? ` (${punch.site})` : ''}`).join(', ') : 'none'}`,
+    `Delay: ${formatMinutes(row.delayMinutes)}`,
+    `Missed days: ${row.missedDays}`,
+    `Forgotten punch: ${row.forgottenPunch ? row.forgottenPunchAllowance ? 'monthly allowance used' : `${row.forgottenPunchDeduction} day deduction` : 'no'}`,
+    `Penalty excluded: ${row.excludedPenalty ? 'yes' : 'no'}`,
+    `Situations: ${entryText(row.situations)}`,
+    `Excused: ${formatMinutes(row.excusedMinutes)}`,
+    `Overtime entries: ${entryText(row.overtimeEntries)}`,
+    `Credited overtime: ${formatMinutes(row.overtimeMinutes)}`,
+    `Manager decisions: attendance ${decision(row.attendanceDecision)}, overtime ${decision(row.overtimeDecision)}`
+  ].join('\n')).join('\n\n');
+  return `Attendance report for ${report.employeeName} (ID ${report.employeeId})\nPeriod: ${report.from} through ${report.to}\nExpected workdays: ${report.summary.expectedWorkdays}; days with punch records: ${report.summary.daysWithPunchRecords}; missed days (separate): ${report.summary.missedDays}\nDelay deduction: ${report.summary.delayDeductionDays.toFixed(2)} day(s); forgotten-punch deduction: ${report.summary.forgottenPunchDeductionDays.toFixed(2)} day(s); total deduction: ${report.summary.totalDeductionDays.toFixed(2)} day(s). Missed days are not included in this total.\n\n${rows || 'No attendance records were available for this period.'}`;
 }
 function encryptCommKey(value) {
   if (!value || value === '0') return '';
@@ -127,6 +299,74 @@ async function adminBridgeRequest(event, payload, settings) {
 }
 
 function registerDesktopHandlers() {
+  ipcMain.handle('email:get-settings', async (event, payload) => {
+    const settings = readSettings();
+    await adminBridgeRequest(event, { op: 'verify-admin', adminToken: payload?.adminToken }, settings);
+    return publicMailPreferences(mailPreferences(settings));
+  });
+  ipcMain.handle('email:save-settings', async (event, payload) => {
+    const settings = readSettings();
+    await adminBridgeRequest(event, { op: 'verify-admin', adminToken: payload?.adminToken }, settings);
+    const clean = validateMailPreferences(payload);
+    const previous = mailPreferences(settings);
+    const appPassword = String(payload.appPassword ?? '').trim();
+    settings.emailReports = {
+      ...clean,
+      smtpPasswordEncrypted: appPassword ? encryptMailPassword(appPassword) : previous.smtpPasswordEncrypted || ''
+    };
+    writeSettings(settings);
+    return publicMailPreferences(settings.emailReports);
+  });
+  ipcMain.handle('email:clear-password', async (event, payload) => {
+    const settings = readSettings();
+    await adminBridgeRequest(event, { op: 'verify-admin', adminToken: payload?.adminToken }, settings);
+    const preferences = mailPreferences(settings);
+    preferences.smtpPasswordEncrypted = '';
+    settings.emailReports = preferences;
+    writeSettings(settings);
+    return publicMailPreferences(preferences);
+  });
+  ipcMain.handle('email:send-report', async (event, payload) => {
+    const settings = readSettings();
+    await adminBridgeRequest(event, { op: 'verify-admin', adminToken: payload?.adminToken }, settings);
+    const report = validateEmailReport(payload);
+    const preferences = mailPreferences(settings);
+    const employee = preferences.employees?.[report.employeeUid];
+    if (!validEmailAddress(preferences.sender)) throw new Error('Save a valid Workspace sender address before sending.');
+    if (!employee || !validEmailAddress(employee.to) || !validEmailAddress(employee.cc)) {
+      throw new Error('Set a valid employee recipient and manager CC address before sending this report.');
+    }
+    if (!preferences.smtpPasswordEncrypted) throw new Error('Save a Google Workspace App Password before sending reports.');
+    if (!safeStorage.isEncryptionAvailable()) throw new Error('Secure local storage is unavailable; the saved App Password cannot be read.');
+    const password = safeStorage.decryptString(Buffer.from(preferences.smtpPasswordEncrypted, 'base64'));
+    const transporter = nodemailer.createTransport({
+      host: 'smtp.gmail.com',
+      port: 587,
+      secure: false,
+      requireTLS: true,
+      auth: { user: preferences.sender, pass: password },
+      tls: { minVersion: 'TLSv1.2' },
+      connectionTimeout: 15000,
+      greetingTimeout: 10000,
+      socketTimeout: 30000
+    });
+    try {
+      const result = await transporter.sendMail({
+        from: preferences.sender,
+        to: employee.to,
+        cc: employee.cc,
+        subject: `Attendance report for ${report.employeeName} (${report.from} – ${report.to})`,
+        text: attendanceEmailText(report),
+        html: attendanceEmailHtml(report)
+      });
+      const accepted = new Set((result.accepted || []).map(address => String(address).toLowerCase()));
+      const missing = [employee.to, employee.cc].filter(address => !accepted.has(address.toLowerCase()));
+      if (missing.length) throw new Error(`The mail server did not accept delivery to: ${missing.join(', ')}.`);
+      return { recipient: employee.to };
+    } finally {
+      transporter.close();
+    }
+  });
   ipcMain.handle('devices:get-settings', event => {
     ensureTrustedRenderer(event);
     const settings = readSettings();
