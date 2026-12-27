@@ -3,6 +3,7 @@ dist/
 build/
 desktop/bin/
 .venv/
+.venv-brand-migration/
 __pycache__/
 *.py[cod]
 serviceAccount.json

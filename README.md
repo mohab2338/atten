@@ -74,9 +74,10 @@ Firestore for accounts and data, and exports attendance reports to Excel.
   included in this build.
 
 The browser app is made up of `index.html`, `app.js`, `calc.js`, and the company logos
-in `assets/`. The GATEWORX logo is used consistently in the login screen, navigation,
-browser tab, and desktop application. Firebase project
-configuration is in `app.js`; the web app relies on Firebase Authentication and Firestore
+in `assets/`. The login screen alternates the Gateworx and GateLock logos. The browser tab
+and desktop application use Gateworx; the signed-in navigation logo uses the user's
+`brand` field (`gateworx` or `gatelock`). Firebase project configuration is in `app.js`;
+the web app relies on Firebase Authentication and Firestore
 security rules being configured in the Firebase project. The Excel library and Firebase
 browser SDK are loaded from their respective CDNs. Its responsive layout fills available
 desktop space, adapts controls and summary cards for phones, and keeps wide tables
@@ -99,6 +100,44 @@ The rules also allow each employee and their manager to read that employee's
 `attendanceAdjustments` and `workFromHomeAllowances`; only administrators can create,
 edit, or remove those records. Publish this file in Firebase Console before using the
 report controls or work-from-home allowance tab.
+
+## User brand migration
+
+The migration script sets `brand` on every document in the `users` collection. It assigns
+Gateworx to administrators and the existing Gateworx name list, assigns GateLock to the
+Elrouby user, and defaults other users to GateLock. It prints a preview and does not write
+anything unless `--apply` is specified. The migration updates only the `brand` field and
+can safely be rerun.
+
+Use a dedicated virtual environment so the install does not modify your system Python
+(this is required on Arch Linux and other PEP 668-managed Python installations):
+
+```sh
+python -m venv .venv-brand-migration
+.venv-brand-migration/bin/python -m pip install firebase-admin==7.8.0
+```
+
+On Windows PowerShell, use `.venv-brand-migration\Scripts\python.exe` instead of
+`.venv-brand-migration/bin/python`. Run the preview with that virtual environment's
+Python and pass the path to the service-account JSON file:
+
+```sh
+.venv-brand-migration/bin/python scripts/migrate_user_brands.py --service-account "C:\path\to\serviceAccount.json"
+```
+
+Review the project ID and displayed assignments, then apply:
+
+```sh
+.venv-brand-migration/bin/python scripts/migrate_user_brands.py --service-account "C:\path\to\serviceAccount.json" --apply
+```
+
+On Windows, replace the Python executable in both commands with
+`.venv-brand-migration\Scripts\python.exe`.
+
+The script refuses to run against a service account for a different Firebase project.
+It does not copy or modify the credential file. New employee accounts created through
+the desktop app save the selected brand; other account-creation methods should set the
+`brand` field to `gateworx` or `gatelock`.
 
 ## Run locally
 

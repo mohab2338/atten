@@ -112,10 +112,13 @@ def create_employee(request, app):
 
     employee_id = str(request.get("employeeId", "")).strip()
     full_name = str(request.get("fullName", "")).strip()
+    brand = str(request.get("brand", "")).strip().lower()
     username = str(request.get("username", "")).strip().lower()
     password = request.get("password", "")
     if not employee_id or not full_name or not username:
         raise ValueError("Employee ID, full name, and login username are required.")
+    if brand not in {"gateworx", "gatelock"}:
+        raise ValueError("Choose a valid company brand.")
     if len(password) < 6:
         raise ValueError("Temporary passwords must be at least 6 characters.")
     if any(char not in "abcdefghijklmnopqrstuvwxyz0123456789._-" for char in username):
@@ -142,6 +145,7 @@ def create_employee(request, app):
     try:
         db.collection("users").document(user.uid).set({
             "fullName": full_name,
+            "brand": brand,
             "employeeId": employee_id,
             "role": "employee",
             "mustChangePassword": True,

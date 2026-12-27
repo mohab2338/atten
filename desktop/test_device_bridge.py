@@ -84,6 +84,7 @@ class DeviceBridgeTests(unittest.TestCase):
         request = {
             "employeeId": "101",
             "fullName": "Amr",
+            "brand": "gateworx",
             "username": "101",
             "password": "temporary-password",
         }
@@ -102,6 +103,7 @@ class DeviceBridgeTests(unittest.TestCase):
         )
         user_document.set.assert_called_once_with({
             "fullName": "Amr",
+            "brand": "gateworx",
             "employeeId": "101",
             "role": "employee",
             "mustChangePassword": True,

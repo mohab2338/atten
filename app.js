@@ -2,7 +2,21 @@ const fb = firebase.initializeApp({ apiKey: 'AIzaSyCo3aa8gG5qZ3m_ayWqKZU1vgg9uNX
 const auth = fb.auth(), store = fb.firestore();
 const TODAY = new Date().toLocaleDateString('en-CA');
 const RETENTION_START = shiftMonths(TODAY, -4);
-const companyLogo = () => ({ src: 'assets/gateworx-logo.png', name: 'GATEWORX' });
+const normalizeUserName = name => String(name ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
+const GATEWORX_USERS = new Set([
+  'Admin', 'Amr', 'shimaa Abbas', 'abdelrahman', 'M@raafat', 'mohamed magdy',
+  'Mai', 'Menna', 'Doaa', 'shimaa Elsayed'
+].map(normalizeUserName));
+const companyLogo = profile => {
+  const storedBrand = String(profile?.brand ?? '').trim().toLowerCase();
+  const legacyGateworx = String(profile?.role ?? '').toLowerCase() === 'admin'
+    || GATEWORX_USERS.has(normalizeUserName(profile?.fullName));
+  const brand = storedBrand === 'gateworx' || storedBrand === 'gatelock'
+    ? storedBrand : legacyGateworx ? 'gateworx' : 'gatelock';
+  return brand === 'gateworx'
+    ? { brand, src: 'assets/gateworx-logo.png', name: 'GATEWORX' }
+    : { brand, src: 'assets/gatelock-logo.png', name: 'GateLock' };
+};
 let users = [], db, me, view = '', who, openSummary = '', showDeductions = false, [from, to] = cycleOf(TODAY);
 let selectionMode = false, selectedDays = new Set(), managerWho = '', mailSettings = { sender: '', passwordConfigured: false, employees: {} };
 let emailMessage = '', emailFrom = RETENTION_START, emailTo = TODAY, longPressTimer;
@@ -480,6 +494,7 @@ const deviceSyncPage = () => {
       <h2>Create employee account</h2>
       <p>Device user <strong>${esc(pendingProvision.name)}</strong> (ID ${esc(pendingProvision.employeeId)}). The account will require a password change at first sign-in.</p>
       <div class="field"><label for="new-employee-name">FULL NAME</label><input id="new-employee-name" value="${esc(pendingProvision.name)}" required maxlength="100"></div>
+      <div class="field"><label for="new-employee-brand">COMPANY BRAND</label><select id="new-employee-brand"><option value="gateworx" ${companyLogo({ fullName: pendingProvision.name }).brand === 'gateworx' ? 'selected' : ''}>Gateworx</option><option value="gatelock" ${companyLogo({ fullName: pendingProvision.name }).brand === 'gatelock' ? 'selected' : ''}>GateLock</option></select></div>
       <div class="field"><label for="new-employee-username">LOGIN USERNAME</label><input id="new-employee-username" value="${esc(pendingProvision.username)}" required maxlength="60" autocomplete="off"></div>
       <div class="field"><label for="new-employee-password">TEMPORARY PASSWORD</label><input id="new-employee-password" type="password" required minlength="6" autocomplete="new-password"></div>
       <div class="device-actions"><button type="button" class="alt" data-do="cancelEmployee">Cancel</button><button type="submit">Create account</button></div>
@@ -699,6 +714,7 @@ function render() {
   const pending = Object.entries(db.evals).filter(([key, evaluation]) =>
   evaluationIsOpen(evaluation) && person(key.split('_')[0])?.manager === me.id).length;
   const logo = companyLogo(me);
+  $('#bar').classList.toggle('gatelock-theme', logo.name === 'GateLock');
   $('#bar').innerHTML = `<div class="brand-lockup" aria-label="${logo.name} Attendance">
       <img src="${logo.src}" alt="${logo.name}">
       <span class="brand-copy"><strong>Attendance</strong><small>TIME &amp; REPORTING</small></span>
@@ -919,14 +935,17 @@ const actions = {
   async createEmployee() {
     if (!pendingProvision) throw new Error('Scan a device and select an unmatched user first.');
     const fullName = $('#new-employee-name').value.trim();
+    const brand = $('#new-employee-brand').value;
     const username = $('#new-employee-username').value.trim().toLowerCase();
     const password = $('#new-employee-password').value;
+    if (!['gateworx', 'gatelock'].includes(brand)) throw new Error('Choose a valid company brand.');
     if (password.length < 6) throw new Error('Temporary passwords must be at least 6 characters.');
     const result = await window.desktopAPI.runDeviceOperation({
       op: 'create-employee',
       deviceId: selectedDeviceId,
       employeeId: pendingProvision.employeeId,
       fullName,
+      brand,
       username,
       password,
       adminToken: await deviceAdminToken()
