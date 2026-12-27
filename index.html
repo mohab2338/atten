@@ -826,26 +826,21 @@
       width: min(100%, 260px);
       max-height: calc(100% - 24px);
       height: auto;
+      z-index: 1;
       border-radius: 16px;
       object-fit: contain;
       transform: translate(-50%, -50%);
     }
-    .auth-logo-first { animation: auth-logo-cycle 12s linear infinite; }
-    .auth-logo-second { animation: auth-logo-cycle-second 12s linear infinite; }
+    .auth-logo-first { z-index: 1 !important; animation: auth-logo-cycle 12s linear infinite; }
+    .auth-logo-second { z-index: 2 !important; animation: auth-logo-cycle 12s linear infinite; animation-delay: -6s; }
     @keyframes auth-background-cycle {
-      0%, 25% { background-color: #000; }
-      41%, 75% { background-color: #fff; }
-      91%, 100% { background-color: #000; }
+      0%, 46% { background-color: #000; }
+      54%, 100% { background-color: #fff; }
     }
     @keyframes auth-logo-cycle {
-      0%, 25% { opacity: 1; }
-      33%, 91% { opacity: 0; }
+      0%, 42% { opacity: 1; }
+      50%, 92% { opacity: 0; }
       100% { opacity: 1; }
-    }
-    @keyframes auth-logo-cycle-second {
-      0%, 33% { opacity: 0; }
-      41%, 75% { opacity: 1; }
-      83%, 100% { opacity: 0; }
     }
     .auth-card > :not(.auth-brand) { grid-column: 2; }
     .auth-card h1 { align-self: end; font-size: 34px; }
@@ -1073,7 +1068,10 @@
     }
     @media (prefers-reduced-motion: reduce) {
       .auth-card::before, .auth-card::after { animation: none; }
-      .stat { transition: none; }
+      .auth-brand { animation: none; background: #000; }
+      .auth-logo-first { animation: none; opacity: 1; }
+      .auth-logo-second { animation: none; opacity: 0; }
+      .auth-brand, .auth-brand img, .stat { transition: none; }
     }
   </style>
 </head>
