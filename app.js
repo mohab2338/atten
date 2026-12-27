@@ -1110,8 +1110,9 @@ async function importFile(file) {
   await load();
 }
 const loginMarkup = () => `<form class="card auth-card" id="signin-form">
-  <div class="auth-brand" role="img" aria-label="GATEWORX logo">
-    <img src="assets/gateworx-logo.png" alt="" aria-hidden="true">
+  <div class="auth-brand" role="img" aria-label="GATEWORX and GateLock logos alternate">
+    <img class="auth-logo-first" src="assets/gateworx-logo.png" alt="" aria-hidden="true">
+    <img class="auth-logo-second" src="assets/gatelock-logo.png" alt="" aria-hidden="true">
   </div>
   <h1>Welcome back</h1><p>Sign in to view your attendance workspace.</p>
   <div class="field"><label for="user">USERNAME</label><input id="user" placeholder="Username" autocomplete="username"></div>
