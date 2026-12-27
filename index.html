@@ -227,11 +227,17 @@
     .badge.approved { --tone: #11775b; --wash: #e5f7ef; --edge: #b6e5d1; }
     .badge.rejected { --tone: #b62d48; --wash: #ffeaed; --edge: #efbbc4; }
     .approval-actions { display: flex; width: max-content; align-items: center; gap: 6px; }
+    input.approval-select { width: 16px; min-width: 16px; min-height: 16px; height: 16px; margin: 0 3px 0 0; padding: 0; accent-color: var(--brand); cursor: pointer; }
     button.approval-choice { min-width: 62px; border: 1px solid transparent; box-shadow: none; font-size: 11px; }
     button.approve-choice { border-color: #b6e5d1; background: #e5f7ef; color: #11775b; }
     button.approve-choice:hover, button.approve-choice[aria-pressed="true"] { border-color: #11775b; background: #11775b; color: #fff; }
     button.reject-choice { border-color: #efbbc4; background: #ffeaed; color: #b62d48; }
     button.reject-choice:hover, button.reject-choice[aria-pressed="true"] { border-color: #b62d48; background: #b62d48; color: #fff; }
+    .evaluation-employee { min-width: 0; margin-bottom: 28px; }
+    .evaluation-employee-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+    .evaluation-employee-heading h3 { margin-block: 22px 11px; }
+    .evaluation-bulk-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+    .evaluation-selection-help { margin: 0 0 10px; color: var(--muted); font-size: 12px; }
     .note-text { max-width: 260px; overflow: hidden; color: #647089; text-overflow: ellipsis; }
     .empty-state { padding: 25px; color: var(--muted); text-align: center; }
     .notice { padding: 12px 14px; border: 1px solid #dce5ff; border-radius: 12px; background: #f1f5ff; color: #4a5f9c; font-size: 13px; }
@@ -705,6 +711,7 @@
     .badge.approved { --tone: #13795f; --wash: #e9f8f1; --edge: #c0e7d7; }
     .badge.rejected { --tone: #b63b50; --wash: #fff0f2; --edge: #efc8cf; }
     .approval-actions button.approval-choice { min-height: 30px; padding-inline: 8px; font-size: 11px; }
+    .evaluation-bulk-actions button { min-height: 34px; padding-inline: 10px; }
     .note-text { max-width: 380px; }
     .ledger-row td { transition: background-color .15s ease; }
     .ledger-row.tone-delay { --ledger-wash: #fffaf4; }

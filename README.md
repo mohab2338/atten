@@ -48,8 +48,11 @@ Firestore for accounts and data, and exports attendance reports to Excel.
   The admin-assigned work-from-home allowance offsets missed-day deductions one-for-one;
   it never offsets delay or forgotten-punch deductions.
 - **Manager evaluations** notify managers in the app when the administrator starts a
-  review. Managers make separate attendance/excuse and overtime decisions, which
-  employees can see in their daily attendance table. Initial reviews close at 5:00 PM
+  review. Each employee's review starts with all attendance/excuse and overtime items
+  selected. Managers can clear or adjust the selection, apply approve or reject to the
+  selected items, and decide any remaining items individually before submitting that
+  employee's review. Employees can see the decisions in their daily attendance table.
+  Initial reviews close at 5:00 PM
   local time on the start date if started before 5 PM, otherwise at 5:00 PM the following
   day. Reopened reviews also close at the next upcoming 5:00 PM. Admins may close
   reviews manually at any time. An open app closes and records expired reviews, while

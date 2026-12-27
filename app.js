@@ -623,6 +623,7 @@ const views = {
           const overtime = entries.filter(entry => entry.type === 'overtime');
           const decisions = decisionsFor(evaluation, row.date);
           const selection = (category, value) => `<div class="approval-actions" role="group" aria-label="${category} decision for ${esc(row.date)}">
+            <input type="checkbox" class="approval-select" data-eval-select data-k="${esc(key)}" data-d="${esc(row.date)}" data-category="${category}" checked aria-label="Include ${category} decision for ${esc(row.date)}">
             <button type="button" class="small approval-choice approve-choice" data-eval-choice="approve" data-k="${esc(key)}" data-d="${esc(row.date)}" data-category="${category}" aria-pressed="${value === 'approve'}">Approve</button>
             <button type="button" class="small approval-choice reject-choice" data-eval-choice="reject" data-k="${esc(key)}" data-d="${esc(row.date)}" data-category="${category}" aria-pressed="${value === 'reject'}">Reject</button>
           </div>`;
@@ -646,9 +647,19 @@ const views = {
             overtime.length ? selection('overtime', decisions.overtime) : '<span class="muted">Not required</span>'
           ];
         });
-        return `<h3>${esc(person(id)?.name || id)}, cycle from ${esc(start)}</h3>`
+        return `<section class="evaluation-employee" data-evaluation-key="${esc(key)}">
+          <div class="evaluation-employee-heading">
+            <h3>${esc(person(id)?.name || id)}, cycle from ${esc(start)}</h3>
+            <div class="evaluation-bulk-actions">
+              <button type="button" class="alt small" data-do="selectEvaluationItems" data-selection="all" data-k="${esc(key)}">Select all</button>
+              <button type="button" class="alt small" data-do="selectEvaluationItems" data-selection="none" data-k="${esc(key)}">Clear selection</button>
+              <button type="button" class="small approve-choice" data-do="applyEvaluationDecision" data-decision="approve" data-k="${esc(key)}">Approve selected</button>
+              <button type="button" class="small reject-choice" data-do="applyEvaluationDecision" data-decision="reject" data-k="${esc(key)}">Reject selected</button>
+            </div>
+          </div>`
+          + '<p class="evaluation-selection-help">Items are selected by default. Uncheck exceptions, apply a decision to the selected items, then submit when every item has a decision.</p>'
           + table(['Date', 'Weekday', 'In', 'Out', 'Attendance and offsets', 'Excuse / permission', 'Attendance decision', 'Overtime requests', 'Overtime decision'], lines)
-          + `<div class="toolbar"><button data-do="submit" data-k="${esc(key)}">Submit evaluation</button></div>`;
+          + `<div class="toolbar"><button data-do="submit" data-k="${esc(key)}">Submit evaluation</button></div></section>`;
       }).join('') || '<div class="card empty-state">There are no attendance evaluations waiting for you.</div>');
   },
   Reports: () => pageHeading('Attendance report', 'Select an employee and date range to review every stored punch and the calculated attendance details.')
@@ -1052,6 +1063,28 @@ const actions = {
       decisions
     });
   },
+  selectEvaluationItems(el) {
+    const section = el.closest('.evaluation-employee');
+    if (!section) throw new Error('This employee evaluation is no longer available.');
+    const selected = el.dataset.selection === 'all';
+    section.querySelectorAll('[data-eval-select]').forEach(input => { input.checked = selected; });
+  },
+  applyEvaluationDecision(el) {
+    const evaluationKey = el.dataset.k;
+    const section = el.closest('.evaluation-employee');
+    const decision = el.dataset.decision;
+    if (!evaluationKey || !section || !['approve', 'reject'].includes(decision)) {
+      throw new Error('This employee evaluation decision is invalid.');
+    }
+    const selectedItems = [...section.querySelectorAll('[data-eval-select]:checked')];
+    if (!selectedItems.length) throw new Error('Select at least one attendance or overtime item first.');
+    selectedItems.forEach(input => {
+      const group = input.closest('.approval-actions');
+      group.querySelectorAll('[data-eval-choice]').forEach(button => {
+        button.setAttribute('aria-pressed', String(button.dataset.evalChoice === decision));
+      });
+    });
+  },
   async holiday() { if ($('#hol').value) await store.collection('holidays').doc($('#hol').value).set({}); },
   export() {
     const wb = XLSX.utils.book_new();
@@ -1124,7 +1157,10 @@ document.addEventListener('click', async e => {
         button.setAttribute('aria-pressed', String(button === el));
       });
     }
-    else if (el.dataset.do) { await actions[el.dataset.do](el); if (!['logout', 'export', 'template'].includes(el.dataset.do)) await load(); }
+    else if (el.dataset.do) {
+      await actions[el.dataset.do](el);
+      if (!['logout', 'export', 'template', 'selectEvaluationItems', 'applyEvaluationDecision'].includes(el.dataset.do)) await load();
+    }
   } catch (err) { notify(err.message, 'error'); }
 });
 document.addEventListener('pointerdown', event => {
@@ -1154,6 +1190,7 @@ document.addEventListener('submit', async event => {
 });
 document.addEventListener('change', e => {
   const { id, value, files } = e.target;
+  if (e.target.matches('[data-eval-select]')) return;
   if (e.target.matches('.day-select')) {
     if (e.target.checked) selectedDays.add(e.target.dataset.attendanceDate);
     else selectedDays.delete(e.target.dataset.attendanceDate);
