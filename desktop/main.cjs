@@ -503,12 +503,13 @@ async function createWindow() {
   const appUrl = await startLocalServer();
   appOrigin = new URL(appUrl).origin;
   registerDesktopHandlers();
+  const appIcon = process.platform === 'win32' ? 'gateworx-app.ico' : 'gateworx-app.png';
   const window = new BrowserWindow({
     width: 1440,
     height: 960,
     minWidth: 360,
     minHeight: 600,
-    icon: path.join(__dirname, '..', 'assets', 'gateworx-logo.png'),
+    icon: path.join(__dirname, '..', 'assets', appIcon),
     backgroundColor: '#ffffff',
     autoHideMenuBar: true,
     webPreferences: {
