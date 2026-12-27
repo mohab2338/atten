@@ -21,10 +21,11 @@ class ResolveBrandTests(unittest.TestCase):
                 self.assertEqual(resolve_brand({"fullName": name, "role": "employee"}), "gateworx")
 
     def test_admins_use_gateworx(self):
-        self.assertEqual(resolve_brand({"fullName": "Elrouby", "role": "admin"}), "gateworx")
+        self.assertEqual(resolve_brand({"fullName": "Admin User", "role": "admin"}), "gateworx")
 
     def test_elrouby_is_gatelock_by_name_or_username(self):
         self.assertEqual(resolve_brand({"fullName": "Elrouby", "role": "employee"}), "gatelock")
+        self.assertEqual(resolve_brand({"fullName": "Elrouby", "role": "admin"}), "gatelock")
         self.assertEqual(
             resolve_brand({"fullName": "Employee", "username": "elrouby", "role": "employee"}),
             "gatelock",

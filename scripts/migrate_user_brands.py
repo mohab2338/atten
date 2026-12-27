@@ -37,10 +37,10 @@ def is_elrouby(profile):
 
 
 def resolve_brand(profile):
-    if normalize(profile.get("role")) == "admin":
-        return "gateworx"
     if is_elrouby(profile):
         return "gatelock"
+    if normalize(profile.get("role")) == "admin":
+        return "gateworx"
     if normalize(profile.get("fullName")) in GATEWORX_NAMES:
         return "gateworx"
     return "gatelock"
