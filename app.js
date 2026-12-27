@@ -466,6 +466,8 @@ async function savePunches(records) {
 const deviceSyncPage = () => {
   if (!window.desktopAPI) return pageHeading('Fingerprint devices', 'Device controls are available in the Windows desktop app.')
     + '<div class="card empty-state">Open the installed desktop application to manage local fingerprint devices.</div>';
+  const managers = users.filter(user => user.role === 'manager')
+    .sort((left, right) => String(left.name || '').localeCompare(String(right.name || '')));
   const editing = deviceSettings.devices.find(device => device.id === editingDeviceId);
   const selected = deviceSettings.devices.find(device => device.id === selectedDeviceId) || deviceSettings.devices[0];
   const periodControls = devicePeriod === 'custom'
@@ -495,6 +497,11 @@ const deviceSyncPage = () => {
       <p>Device user <strong>${esc(pendingProvision.name)}</strong> (ID ${esc(pendingProvision.employeeId)}). The account will require a password change at first sign-in.</p>
       <div class="field"><label for="new-employee-name">FULL NAME</label><input id="new-employee-name" value="${esc(pendingProvision.name)}" required maxlength="100"></div>
       <div class="field"><label for="new-employee-brand">COMPANY BRAND</label><select id="new-employee-brand"><option value="gateworx" ${companyLogo({ fullName: pendingProvision.name }).brand === 'gateworx' ? 'selected' : ''}>Gateworx</option><option value="gatelock" ${companyLogo({ fullName: pendingProvision.name }).brand === 'gatelock' ? 'selected' : ''}>GateLock</option></select></div>
+      <div class="field"><label for="new-employee-department">DEPARTMENT</label><input id="new-employee-department" maxlength="100" placeholder="e.g. Technical"></div>
+      <div class="field"><label for="new-employee-manager">MANAGER</label><select id="new-employee-manager" required ${managers.length ? '' : 'disabled'}>
+        <option value="">${managers.length ? 'Select a manager' : 'No manager accounts available'}</option>
+        ${managers.map(manager => `<option value="${esc(manager.id)}">${esc(manager.name || manager.fullName)}</option>`).join('')}
+      </select>${managers.length ? '' : '<small class="muted">Create or assign a manager account before adding this employee.</small>'}</div>
       <div class="field"><label for="new-employee-username">LOGIN USERNAME</label><input id="new-employee-username" value="${esc(pendingProvision.username)}" required maxlength="60" autocomplete="off"></div>
       <div class="field"><label for="new-employee-password">TEMPORARY PASSWORD</label><input id="new-employee-password" type="password" required minlength="6" autocomplete="new-password"></div>
       <div class="device-actions"><button type="button" class="alt" data-do="cancelEmployee">Cancel</button><button type="submit">Create account</button></div>
@@ -936,9 +943,14 @@ const actions = {
     if (!pendingProvision) throw new Error('Scan a device and select an unmatched user first.');
     const fullName = $('#new-employee-name').value.trim();
     const brand = $('#new-employee-brand').value;
+    const department = $('#new-employee-department').value.trim();
+    const managerUid = $('#new-employee-manager').value;
     const username = $('#new-employee-username').value.trim().toLowerCase();
     const password = $('#new-employee-password').value;
     if (!['gateworx', 'gatelock'].includes(brand)) throw new Error('Choose a valid company brand.');
+    if (!managerUid || !users.some(user => user.id === managerUid && user.role === 'manager')) {
+      throw new Error('Select an existing manager for this employee.');
+    }
     if (password.length < 6) throw new Error('Temporary passwords must be at least 6 characters.');
     const result = await window.desktopAPI.runDeviceOperation({
       op: 'create-employee',
@@ -946,6 +958,8 @@ const actions = {
       employeeId: pendingProvision.employeeId,
       fullName,
       brand,
+      department,
+      managerUid,
       username,
       password,
       adminToken: await deviceAdminToken()

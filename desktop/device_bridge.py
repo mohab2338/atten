@@ -113,10 +113,14 @@ def create_employee(request, app):
     employee_id = str(request.get("employeeId", "")).strip()
     full_name = str(request.get("fullName", "")).strip()
     brand = str(request.get("brand", "")).strip().lower()
+    department = str(request.get("department", "")).strip()
+    manager_uid = str(request.get("managerUid", "")).strip()
     username = str(request.get("username", "")).strip().lower()
     password = request.get("password", "")
-    if not employee_id or not full_name or not username:
-        raise ValueError("Employee ID, full name, and login username are required.")
+    if not employee_id or not full_name or not username or not manager_uid:
+        raise ValueError("Employee ID, full name, login username, and manager are required.")
+    if len(department) > 100:
+        raise ValueError("Department must be 100 characters or fewer.")
     if brand not in {"gateworx", "gatelock"}:
         raise ValueError("Choose a valid company brand.")
     if len(password) < 6:
@@ -128,6 +132,10 @@ def create_employee(request, app):
     existing = list(db.collection("users").where("employeeId", "==", employee_id).limit(1).stream())
     if existing:
         raise ValueError(f"Employee ID {employee_id} already has a Firestore user profile.")
+    manager = db.collection("users").document(manager_uid).get()
+    manager_profile = (manager.to_dict() or {}) if manager.exists else {}
+    if manager_profile.get("role") != "manager":
+        raise ValueError("Select a valid existing manager account.")
     email = f"{username}@attendance.local"
     try:
         auth.get_user_by_email(email, app=app)
@@ -146,7 +154,10 @@ def create_employee(request, app):
         db.collection("users").document(user.uid).set({
             "fullName": full_name,
             "brand": brand,
+            "department": department,
             "employeeId": employee_id,
+            "managerUid": manager_uid,
+            "username": username,
             "role": "employee",
             "mustChangePassword": True,
         })

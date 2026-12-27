@@ -188,9 +188,11 @@ Google password.
 
 **Sync users** discovers users on the selected device and compares their device IDs with
 existing Firestore `employeeId` values. For unmatched device users, choose **Create
-account** and enter a temporary password. This creates a Firebase Authentication login
-using the device ID as the default username and a matching employee profile; the account
-is marked to require a password change at first sign-in. It does not silently create
+account**, then provide their department, select an existing manager, and enter a temporary
+password. This creates a Firebase Authentication login using the device ID as the default
+username and a matching employee profile containing the username, manager, department,
+brand, employee ID, role, and first-sign-in password-change flag. The selected manager
+must already have a Firestore profile with the `manager` role. It does not silently create
 accounts or invent passwords. **Fetch and sync records** offers today, the last 7 days,
 the last 30 days, or a custom date range, then uploads records that match existing
 employee IDs. Punches use a stable employee-and-time document ID, so importing or syncing

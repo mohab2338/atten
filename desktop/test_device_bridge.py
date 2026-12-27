@@ -73,8 +73,14 @@ class DeviceBridgeTests(unittest.TestCase):
 
         user_collection = Mock()
         user_collection.where.return_value.limit.return_value.stream.return_value = []
+        manager_document = Mock()
+        manager_document.get.return_value.exists = True
+        manager_document.get.return_value.to_dict.return_value = {"role": "manager"}
         user_document = Mock()
-        user_collection.document.return_value = user_document
+        user_collection.document.side_effect = lambda uid: {
+            "manager-uid": manager_document,
+            "firebase-uid": user_document,
+        }[uid]
         firestore = types.ModuleType("firebase_admin.firestore")
         firestore.client = Mock(return_value=Mock(collection=Mock(return_value=user_collection)))
         firebase_admin = types.ModuleType("firebase_admin")
@@ -85,6 +91,8 @@ class DeviceBridgeTests(unittest.TestCase):
             "employeeId": "101",
             "fullName": "Amr",
             "brand": "gateworx",
+            "department": "Technical",
+            "managerUid": "manager-uid",
             "username": "101",
             "password": "temporary-password",
         }
@@ -104,12 +112,50 @@ class DeviceBridgeTests(unittest.TestCase):
         user_document.set.assert_called_once_with({
             "fullName": "Amr",
             "brand": "gateworx",
+            "department": "Technical",
             "employeeId": "101",
+            "managerUid": "manager-uid",
+            "username": "101",
             "role": "employee",
             "mustChangePassword": True,
         })
         self.assertEqual(result["uid"], "firebase-uid")
         self.assertEqual(result["username"], "101")
+
+    def test_employee_provisioning_rejects_unknown_manager(self):
+        auth = types.ModuleType("firebase_admin.auth")
+        auth.UserNotFoundError = type("UserNotFoundError", (Exception,), {})
+        auth.create_user = Mock()
+        user_collection = Mock()
+        user_collection.where.return_value.limit.return_value.stream.return_value = []
+        manager_document = Mock()
+        manager_document.get.return_value.exists = True
+        manager_document.get.return_value.to_dict.return_value = {"role": "employee"}
+        user_collection.document.return_value = manager_document
+        firestore = types.ModuleType("firebase_admin.firestore")
+        firestore.client = Mock(return_value=Mock(collection=Mock(return_value=user_collection)))
+        firebase_admin = types.ModuleType("firebase_admin")
+        firebase_admin.auth = auth
+        firebase_admin.firestore = firestore
+
+        request = {
+            "employeeId": "101",
+            "fullName": "Amr",
+            "brand": "gateworx",
+            "department": "Technical",
+            "managerUid": "not-a-manager",
+            "username": "101",
+            "password": "temporary-password",
+        }
+        with patch.dict(sys.modules, {
+            "firebase_admin": firebase_admin,
+            "firebase_admin.auth": auth,
+            "firebase_admin.firestore": firestore,
+        }):
+            with self.assertRaisesRegex(ValueError, "valid existing manager"):
+                create_employee(request, object())
+
+        auth.create_user.assert_not_called()
 
 
 if __name__ == "__main__":
