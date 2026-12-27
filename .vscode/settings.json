@@ -22,6 +22,10 @@
         "/^node --check app\\.js && node --check calc\\.js && node --check desktop/main\\.cjs && git diff --check$/": {
             "approve": true,
             "matchCommandLine": true
+        },
+        "/^node --check app\\.js && node --check desktop/main\\.cjs && node -e \"JSON\\.parse\\(require\\('node:fs'\\)\\.readFileSync\\('package\\.json', 'utf8'\\)\\)\" && git diff --check && git status --short$/": {
+            "approve": true,
+            "matchCommandLine": true
         }
     }
 }

@@ -71,8 +71,8 @@ Firestore for accounts and data, and exports attendance reports to Excel.
   included in this build.
 
 The browser app is made up of `index.html`, `app.js`, `calc.js`, and the company logos
-in `assets/`. The login screen alternates between GATEWORX and GateLock; after sign-in,
-the app selects a logo from the user's profile name or admin role. Firebase project
+in `assets/`. The GATEWORX logo is used consistently in the login screen, navigation,
+browser tab, and desktop application. Firebase project
 configuration is in `app.js`; the web app relies on Firebase Authentication and Firestore
 security rules being configured in the Firebase project. The Excel library and Firebase
 browser SDK are loaded from their respective CDNs. Its responsive layout fills available

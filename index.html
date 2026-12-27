@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#f4f6fb">
+  <link rel="icon" type="image/png" href="assets/gateworx-logo.png">
   <title>Attendance</title>
   <style>
     :root {
@@ -191,9 +192,9 @@
     .tone-missed { --tone: #b62d48; --wash: #ffeaed; --edge: #efbbc4; }
     .tone-excused { --tone: #236bb5; --wash: #e9f3ff; --edge: #bcd8f7; }
     .tone-overtime { --tone: #11775b; --wash: #e5f7ef; --edge: #b6e5d1; }
-    .table-card { overflow: hidden; }
-    .table-scroll { width: 100%; max-width: 100%; overflow-x: auto; overscroll-behavior-inline: contain; }
-    table { width: 100%; border-collapse: separate; border-spacing: 0; white-space: nowrap; }
+    .table-card { width: 100%; min-width: 0; max-width: 100%; overflow: hidden; }
+    .table-scroll { display: block; width: 100%; min-width: 0; max-width: 100%; overflow-x: auto; overscroll-behavior-inline: contain; }
+    table { width: max-content; min-width: 100%; border-collapse: separate; border-spacing: 0; white-space: nowrap; }
     th, td { padding: 13px 15px; border-bottom: 1px solid #edf0f5; text-align: left; vertical-align: middle; }
     th {
       position: sticky;
@@ -225,6 +226,12 @@
     .badge.neutral { --tone: #66738a; --wash: #f1f3f7; --edge: #e2e6ed; }
     .badge.approved { --tone: #11775b; --wash: #e5f7ef; --edge: #b6e5d1; }
     .badge.rejected { --tone: #b62d48; --wash: #ffeaed; --edge: #efbbc4; }
+    .approval-actions { display: flex; width: max-content; align-items: center; gap: 6px; }
+    button.approval-choice { min-width: 62px; border: 1px solid transparent; box-shadow: none; font-size: 11px; }
+    button.approve-choice { border-color: #b6e5d1; background: #e5f7ef; color: #11775b; }
+    button.approve-choice:hover, button.approve-choice[aria-pressed="true"] { border-color: #11775b; background: #11775b; color: #fff; }
+    button.reject-choice { border-color: #efbbc4; background: #ffeaed; color: #b62d48; }
+    button.reject-choice:hover, button.reject-choice[aria-pressed="true"] { border-color: #b62d48; background: #b62d48; color: #fff; }
     .note-text { max-width: 260px; overflow: hidden; color: #647089; text-overflow: ellipsis; }
     .empty-state { padding: 25px; color: var(--muted); text-align: center; }
     .notice { padding: 12px 14px; border: 1px solid #dce5ff; border-radius: 12px; background: #f1f5ff; color: #4a5f9c; font-size: 13px; }
@@ -697,6 +704,7 @@
     .badge.neutral { --tone: #5d6d69; --wash: #f1f5f3; --edge: #e0e8e5; }
     .badge.approved { --tone: #13795f; --wash: #e9f8f1; --edge: #c0e7d7; }
     .badge.rejected { --tone: #b63b50; --wash: #fff0f2; --edge: #efc8cf; }
+    .approval-actions button.approval-choice { min-height: 30px; padding-inline: 8px; font-size: 11px; }
     .note-text { max-width: 380px; }
     .ledger-row td { transition: background-color .15s ease; }
     .ledger-row.tone-delay { --ledger-wash: #fffaf4; }
@@ -802,7 +810,6 @@
       border-radius: 24px;
       background: #000;
       box-shadow: 0 18px 45px rgb(0 0 0 / 16%);
-      animation: auth-background-cycle 12s linear infinite;
     }
     .auth-brand img {
       position: absolute;
@@ -814,24 +821,6 @@
       border-radius: 16px;
       object-fit: contain;
       transform: translate(-50%, -50%);
-    }
-    .auth-logo-first { animation: auth-logo-cycle 12s linear infinite; }
-    .auth-logo-second { animation: auth-logo-cycle-second 12s linear infinite; }
-    @keyframes auth-background-cycle {
-      0%, 25% { background-color: #000; }
-      41%, 75% { background-color: #fff; }
-      91% { background-color: #000; }
-      100% { background-color: #000; }
-    }
-    @keyframes auth-logo-cycle {
-      0%, 25% { opacity: 1; }
-      33%, 91% { opacity: 0; }
-      100% { opacity: 1; }
-    }
-    @keyframes auth-logo-cycle-second {
-      0%, 33% { opacity: 0; }
-      41%, 75% { opacity: 1; }
-      83%, 100% { opacity: 0; }
     }
     .auth-card > :not(.auth-brand) { grid-column: 2; }
     .auth-card h1 { align-self: end; font-size: 34px; }

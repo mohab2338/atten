@@ -508,6 +508,7 @@ async function createWindow() {
     height: 960,
     minWidth: 360,
     minHeight: 600,
+    icon: path.join(__dirname, '..', 'assets', 'gateworx-logo.png'),
     backgroundColor: '#ffffff',
     autoHideMenuBar: true,
     webPreferences: {

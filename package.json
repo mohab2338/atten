@@ -32,6 +32,7 @@
       "output": "dist"
     },
     "win": {
+      "icon": "assets/gateworx.ico",
       "target": [
         {
           "target": "nsis",

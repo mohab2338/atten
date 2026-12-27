@@ -2,18 +2,7 @@ const fb = firebase.initializeApp({ apiKey: 'AIzaSyCo3aa8gG5qZ3m_ayWqKZU1vgg9uNX
 const auth = fb.auth(), store = fb.firestore();
 const TODAY = new Date().toLocaleDateString('en-CA');
 const RETENTION_START = shiftMonths(TODAY, -4);
-const normalizeUserName = name => String(name ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
-const GATEWORX_USERS = new Set([
-  'Admin', 'Amr', 'shimaa Abbas', 'abdelrahman', 'M@raafat', 'mohamed magdy',
-  'Mai', 'Menna', 'Doaa', 'shimaa Elsayed'
-].map(normalizeUserName));
-const companyLogo = profile => {
-  const gateworx = String(profile?.role ?? '').toLowerCase() === 'admin'
-    || GATEWORX_USERS.has(normalizeUserName(profile?.fullName));
-  return gateworx
-    ? { src: 'assets/gateworx-logo.png', name: 'GATEWORX' }
-    : { src: 'assets/gatelock-logo.png', name: 'GateLock' };
-};
+const companyLogo = () => ({ src: 'assets/gateworx-logo.png', name: 'GATEWORX' });
 let users = [], db, me, view = '', who, openSummary = '', showDeductions = false, [from, to] = cycleOf(TODAY);
 let selectionMode = false, selectedDays = new Set(), managerWho = '', mailSettings = { sender: '', passwordConfigured: false, employees: {} };
 let emailMessage = '', emailFrom = RETENTION_START, emailTo = TODAY, longPressTimer;
@@ -633,7 +622,10 @@ const views = {
           const excuses = entries.filter(entry => entry.type === 'situation');
           const overtime = entries.filter(entry => entry.type === 'overtime');
           const decisions = decisionsFor(evaluation, row.date);
-          const selection = (category, value) => `<select aria-label="${category} decision for ${esc(row.date)}" data-k="${esc(key)}" data-d="${esc(row.date)}" data-category="${category}"><option value="">Choose</option><option value="approve" ${value === 'approve' ? 'selected' : ''}>Approve</option><option value="reject" ${value === 'reject' ? 'selected' : ''}>Reject</option></select>`;
+          const selection = (category, value) => `<div class="approval-actions" role="group" aria-label="${category} decision for ${esc(row.date)}">
+            <button type="button" class="small approval-choice approve-choice" data-eval-choice="approve" data-k="${esc(key)}" data-d="${esc(row.date)}" data-category="${category}" aria-pressed="${value === 'approve'}">Approve</button>
+            <button type="button" class="small approval-choice reject-choice" data-eval-choice="reject" data-k="${esc(key)}" data-d="${esc(row.date)}" data-category="${category}" aria-pressed="${value === 'reject'}">Reject</button>
+          </div>`;
           const entryText = list => list.length
             ? list.map(entry => `${esc(entry.from)}–${esc(entry.to)}${entry.note ? ` · ${esc(entry.note)}` : ''}`).join('<br>')
             : '<span class="muted">—</span>';
@@ -696,7 +688,6 @@ function render() {
   const pending = Object.entries(db.evals).filter(([key, evaluation]) =>
   evaluationIsOpen(evaluation) && person(key.split('_')[0])?.manager === me.id).length;
   const logo = companyLogo(me);
-  $('#bar').classList.toggle('gatelock-theme', logo.name === 'GateLock');
   $('#bar').innerHTML = `<div class="brand-lockup" aria-label="${logo.name} Attendance">
       <img src="${logo.src}" alt="${logo.name}">
       <span class="brand-copy"><strong>Attendance</strong><small>TIME &amp; REPORTING</small></span>
@@ -1038,15 +1029,22 @@ const actions = {
     });
   },
   async submit(el) {
-    const picks = [...document.querySelectorAll('select[data-d][data-category]')].filter(s => s.dataset.k === el.dataset.k);
-    if (picks.some(s => !s.value)) throw new Error('Choose approve or reject for every attendance and overtime item before submitting.');
+    const controls = [...document.querySelectorAll('button[data-eval-choice]')].filter(button => button.dataset.k === el.dataset.k);
+    const groups = new Map();
+    controls.forEach(button => {
+      const groupKey = `${button.dataset.d}_${button.dataset.category}`;
+      groups.set(groupKey, [...(groups.get(groupKey) || []), button]);
+    });
+    if ([...groups.values()].some(group => group.filter(button => button.getAttribute('aria-pressed') === 'true').length !== 1)) {
+      throw new Error('Choose approve or reject for every attendance and overtime item before submitting.');
+    }
     const decisions = { ...(db.evals[el.dataset.k]?.decisions || {}) };
-    picks.forEach(select => {
-      const dateDecision = typeof decisions[select.dataset.d] === 'string'
-        ? { attendance: decisions[select.dataset.d], overtime: '' }
-        : { ...(decisions[select.dataset.d] || {}) };
-      dateDecision[select.dataset.category] = select.value;
-      decisions[select.dataset.d] = dateDecision;
+    controls.filter(button => button.getAttribute('aria-pressed') === 'true').forEach(button => {
+      const dateDecision = typeof decisions[button.dataset.d] === 'string'
+        ? { attendance: decisions[button.dataset.d], overtime: '' }
+        : { ...(decisions[button.dataset.d] || {}) };
+      dateDecision[button.dataset.category] = button.dataset.evalChoice;
+      decisions[button.dataset.d] = dateDecision;
     });
     await store.collection('evaluations').doc(el.dataset.k).update({
       status: 'submitted',
@@ -1079,9 +1077,8 @@ async function importFile(file) {
   await load();
 }
 const loginMarkup = () => `<form class="card auth-card" id="signin-form">
-  <div class="auth-brand" role="img" aria-label="GATEWORX and GateLock logos alternate">
-    <img class="auth-logo-first" src="assets/gateworx-logo.png" alt="" aria-hidden="true">
-    <img class="auth-logo-second" src="assets/gatelock-logo.png" alt="" aria-hidden="true">
+  <div class="auth-brand" role="img" aria-label="GATEWORX logo">
+    <img src="assets/gateworx-logo.png" alt="" aria-hidden="true">
   </div>
   <h1>Welcome back</h1><p>Sign in to view your attendance workspace.</p>
   <div class="field"><label for="user">USERNAME</label><input id="user" placeholder="Username" autocomplete="username"></div>
@@ -1120,6 +1117,12 @@ document.addEventListener('click', async e => {
         emailMessage = '';
       }
       render();
+    }
+    else if (el.dataset.evalChoice) {
+      const group = el.closest('.approval-actions');
+      group.querySelectorAll('[data-eval-choice]').forEach(button => {
+        button.setAttribute('aria-pressed', String(button === el));
+      });
     }
     else if (el.dataset.do) { await actions[el.dataset.do](el); if (!['logout', 'export', 'template'].includes(el.dataset.do)) await load(); }
   } catch (err) { notify(err.message, 'error'); }
@@ -1167,7 +1170,7 @@ document.addEventListener('change', e => {
   else if (id === 'device-from') deviceStart = value;
   else if (id === 'device-to') deviceEnd = value;
   else if (id === 'fetch-device') selectedDeviceId = value;
-  else if (e.target.matches('select[data-k][data-d][data-category]')) return;
+  else if (e.target.matches('[data-eval-choice]')) return;
   else return;
   if (id === 'who' || id === 'from' || id === 'to') {
     selectionMode = false;
