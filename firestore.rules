@@ -25,8 +25,40 @@ service cloud.firestore {
     }
 
     match /punches/{id} {
-      allow read: if canSee(resource.data.uid);
-      allow create, update, delete: if isAdmin();
+      allow read: if (resource == null && signedIn())
+        || canSee(resource.data.uid);
+      allow create: if isAdmin() || (signedIn()
+        && request.auth.uid == request.resource.data.uid
+        && get(/databases/$(db)/documents/users/$(request.auth.uid)).data.role
+          in ['employee', 'manager']
+        && request.resource.data.employeeId
+          == get(/databases/$(db)/documents/users/$(request.auth.uid)).data.employeeId
+        && request.resource.data.keys().hasAll([
+          'uid', 'employeeId', 'site', 'date', 'time', 'punchType', 'source',
+          'locationAccuracyMeters', 'distanceFromSiteMeters', 'recordedAt'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'uid', 'employeeId', 'site', 'date', 'time', 'punchType', 'source',
+          'locationAccuracyMeters', 'distanceFromSiteMeters', 'recordedAt'
+        ])
+        && request.resource.data.site in ['Technical', 'Louran']
+        && request.resource.data.date is string
+        && request.resource.data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && request.resource.data.time is string
+        && request.resource.data.time.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$')
+        && request.resource.data.punchType
+          == (request.resource.data.time < '12:30' ? 'in' : 'out')
+        && request.resource.data.source == 'geofence'
+        && request.resource.data.locationAccuracyMeters is int
+        && request.resource.data.locationAccuracyMeters >= 0
+        && request.resource.data.locationAccuracyMeters <= 50
+        && request.resource.data.distanceFromSiteMeters is int
+        && request.resource.data.distanceFromSiteMeters >= 0
+        && request.resource.data.distanceFromSiteMeters <= 80
+        && request.resource.data.recordedAt == request.time
+        && id == request.resource.data.uid + '_' + request.resource.data.date
+          + '_' + request.resource.data.time);
+      allow update, delete: if isAdmin();
     }
 
     match /attendanceAdjustments/{id} {

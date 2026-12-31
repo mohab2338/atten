@@ -1,5 +1,30 @@
 const assert = require('assert');
+const { allowedRadiusMeters, maxAccuracyMeters, sites, cairoDateTime, distanceMeters, nearestAllowedSite, punchType } = require('./geofence.js');
 const { applyForgotPunchPolicy, applyOvertimeOffsets, applyPenaltyExclusion, applyWorkFromHomeAllowance, calcDay, cycleOf, dedupe, salaryDeductionBreakdown, salaryDeductionDays, shiftMonths, toMin } = require('./calc.js');
+const siteDistance = distanceMeters(sites[0].latitude, sites[0].longitude, sites[1]);
+assert.ok(siteDistance > 240 && siteDistance < 245);
+assert.equal(Math.round(siteDistance - 2 * allowedRadiusMeters), 82);
+assert.equal(nearestAllowedSite(sites[0].latitude, sites[0].longitude, 5).name, 'Technical');
+assert.equal(nearestAllowedSite(sites[1].latitude, sites[1].longitude, 5).name, 'Louran');
+assert.equal(nearestAllowedSite(sites[0].latitude, sites[0].longitude, maxAccuracyMeters).name, 'Technical');
+const boundaryLatitude = sites[0].latitude + allowedRadiusMeters / 6371000 * 180 / Math.PI;
+assert.equal(nearestAllowedSite(boundaryLatitude, sites[0].longitude, 5).name, 'Technical');
+assert.throws(() => nearestAllowedSite(
+  sites[0].latitude + (allowedRadiusMeters + 1) / 6371000 * 180 / Math.PI,
+  sites[0].longitude,
+  5
+), /outside the allowed area/);
+assert.throws(() => nearestAllowedSite(sites[0].latitude, sites[0].longitude, 51), /GPS accuracy/);
+assert.throws(() => nearestAllowedSite(
+  (sites[0].latitude + sites[1].latitude) / 2,
+  (sites[0].longitude + sites[1].longitude) / 2,
+  5
+), /outside the allowed area/);
+assert.throws(() => nearestAllowedSite(91, 29.97, 5), /valid phone location/);
+assert.equal(punchType('12:29'), 'in');
+assert.equal(punchType('12:30'), 'out');
+assert.equal(punchType('12:31'), 'out');
+assert.deepEqual(cairoDateTime(new Date('2026-12-31T10:30:00.000Z')), { date: '2026-12-31', time: '12:30' });
 const day = (t, e = [], d, overtimeDecision) => calcDay('2026-12-24', t.map(toMin), e, [], d, overtimeDecision);
 assert.deepStrictEqual(cycleOf('2026-12-25'), ['2026-12-25', '2027-01-24']);
 assert.deepStrictEqual(cycleOf('2027-01-24'), ['2026-12-25', '2027-01-24']);

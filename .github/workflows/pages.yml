@@ -79,7 +79,7 @@ jobs:
       - name: Prepare website artifact
         run: |
           mkdir -p _site/assets
-          cp index.html app.js calc.js _site/
+          cp index.html app.js calc.js geofence.js _site/
           cp assets/gateworx-logo.png assets/gatelock-logo.png _site/assets/
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3

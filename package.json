@@ -17,6 +17,7 @@
       "index.html",
       "app.js",
       "calc.js",
+      "geofence.js",
       "assets/**/*",
       "desktop/main.cjs",
       "desktop/preload.cjs",

@@ -162,13 +162,13 @@ const geofencePunchPanel = () => {
   const now = new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Africa/Cairo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
   }).format(new Date());
-  const type = now < '12:30' ? 'in' : 'out';
+  const type = AttendanceGeofence.punchType(now);
   const status = geofenceMessage
     ? `<p class="geofence-punch-result ${geofenceMessage.error ? 'error' : ''}" role="${geofenceMessage.error ? 'alert' : 'status'}">${esc(geofenceMessage.text)}</p>`
     : '';
   return `<section class="card geofence-punch-card">
     <div class="geofence-punch-copy"><strong>Location punch · ${type === 'in' ? 'Punch in' : 'Punch out'}</strong>
-      <span>We’ll detect the nearest site automatically. Punching is available within 80 m of Technical or Louran; GPS accuracy must be 50 m or better.</span></div>
+      <span>We’ll detect the nearest site automatically. Punching is available within ${AttendanceGeofence.allowedRadiusMeters} m of Technical or Louran; GPS accuracy must be ${AttendanceGeofence.maxAccuracyMeters} m or better. Punch time uses your device clock converted to Egypt time.</span></div>
     <button type="button" data-do="submitGeofencePunch" ${geofenceBusy ? 'disabled' : ''}>${geofenceBusy ? 'Checking location…' : `Punch ${type}`}</button>
     ${status}
   </section>`;
@@ -801,7 +801,7 @@ const actions = {
     if (!navigator.geolocation) {
       geofenceMessage = { error: true, text: 'This browser cannot provide location. Try an up-to-date browser such as Safari or Chrome over HTTPS.' };
       render();
-      throw new Error(geofenceMessage.text);
+      return;
     }
     geofenceBusy = true;
     geofenceMessage = null;
@@ -812,16 +812,32 @@ const actions = {
         error => reject(error),
         { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 }
       ));
-      const submitPunch = firebase.app().functions('us-central1').httpsCallable('submitGeofencePunch');
-      const result = (await submitPunch({
-        latitude: position.coords.latitude,
-        longitude: position.coords.longitude,
-        accuracy: position.coords.accuracy
-      })).data;
-      const verb = result.alreadyRecorded ? 'A punch was already recorded' : 'Punch recorded';
+      const { latitude, longitude, accuracy } = position.coords;
+      const nearestSite = AttendanceGeofence.nearestAllowedSite(latitude, longitude, accuracy);
+      const { date, time } = AttendanceGeofence.cairoDateTime(new Date());
+      const punchType = AttendanceGeofence.punchType(time);
+      const reference = store.collection('punches').doc(`${auth.currentUser.uid}_${date}_${time}`);
+      const alreadyRecorded = await store.runTransaction(async transaction => {
+        const existing = await transaction.get(reference);
+        if (existing.exists) return true;
+        transaction.set(reference, {
+          uid: auth.currentUser.uid,
+          employeeId: String(me.employeeId),
+          site: nearestSite.name,
+          date,
+          time,
+          punchType,
+          source: 'geofence',
+          locationAccuracyMeters: Math.round(accuracy),
+          distanceFromSiteMeters: Math.round(nearestSite.distance),
+          recordedAt: firebase.firestore.FieldValue.serverTimestamp()
+        });
+        return false;
+      });
+      const verb = alreadyRecorded ? 'A punch was already recorded' : 'Punch recorded';
       geofenceMessage = {
         error: false,
-        text: `${verb}: ${result.punchType === 'in' ? 'Punch in' : 'Punch out'} at ${result.site}, ${result.time} Egypt time. Location accuracy ${result.accuracyMeters} m.`
+        text: `${verb}: ${punchType === 'in' ? 'Punch in' : 'Punch out'} at ${nearestSite.name}, ${time} Egypt time. Location accuracy ${Math.round(accuracy)} m.`
       };
       await load();
     } catch (error) {
@@ -831,11 +847,11 @@ const actions = {
           ? 'Your phone could not determine your location. Move to an area with a clearer GPS signal and try again.'
           : error.code === 3
             ? 'Location lookup timed out. Check that Location Services are enabled and try again.'
+            : error.code === 'permission-denied'
+              ? 'Firestore rejected the punch. Make sure the updated Firestore rules are deployed and try again.'
             : error.message || 'Punch could not be verified. Please try again.';
       geofenceMessage = { error: true, text: message };
       render();
-      if (message !== error.message) throw new Error(message);
-      throw error;
     } finally {
       geofenceBusy = false;
       render();

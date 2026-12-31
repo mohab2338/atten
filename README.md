@@ -60,23 +60,6 @@ Firestore for accounts and data, and exports attendance reports to Excel.
   signed in at the deadline, the status is recorded as closed on the next app visit.
   Publish the updated `firestore.rules` when deploying these changes.
 
-### Deploying mobile punch validation
-
-The geofence uses the Technical and Louran site coordinates in `functions/geofence.js`.
-Deploy the callable backend from the repository root with Firebase CLI after signing in
-to the project owner account (install Firebase CLI first if it is not already available):
-
-```sh
-npm install -g firebase-tools
-firebase login
-firebase deploy --only functions:submitGeofencePunch,firestore:rules
-```
-
-Firebase Functions deployment may require enabling billing in Google Cloud/Firebase.
-The rules change keeps punch creation, update, and deletion restricted to admins; employee
-punches are written only by the callable function. The website is then published through
-the existing GitHub Pages workflow. No service-account key needs to be added to the
-repository.
 - **Device synchronization** is a separate Python script (`sync.py`) that reads device
   punches and uploads them to Firestore. It is not part of the published website.
 - **Windows desktop app** wraps the attendance web interface in Electron and includes a
@@ -92,15 +75,32 @@ repository.
   included in this build.
 - **Mobile web punches** are available to employee and employee-manager profiles from
   the `My time` view in popular mobile browsers with Geolocation API support, including
-  Safari and Chrome. A Firebase callable function verifies the
-  authenticated profile, GPS accuracy (50 m maximum), and distance from the nearest
-  configured site (80 m radius), then records the punch using Egypt local time. Punch-in
-  is before 12:30 PM; 12:30 PM and later records punch-out. The employee cannot select
-  the site, and browser clients cannot directly create or modify punch documents.
-  The GitHub Pages site remains the frontend; Firebase Functions provide the trusted
-  validation and require a Firebase billing plan for deployment.
+  Safari and Chrome. The browser checks GPS accuracy (50 m maximum) and distance from
+  the nearest configured site (80 m radius), then records the punch using Egypt local
+  time derived from the device clock. Punch-in is before 12:30 PM; 12:30 PM and later
+  records punch-out. As with GPS, device time can be manipulated. The employee
+  cannot select the site. To avoid requiring Firebase Functions or a billing-plan
+  upgrade, the browser writes punches directly to Firestore and the rules limit creation
+  to the signed-in employee and validate required fields and reported bounds.
+  **Firestore rules cannot verify the phone's actual GPS coordinates or enforce the
+  distance calculation. A technically motivated user can bypass the browser check and
+  submit fabricated location values. This is a convenience-level control, not
+  tamper-resistant proof of presence.**
 
-The browser app is made up of `index.html`, `app.js`, `calc.js`, and the company logos
+### Deploying mobile punch rules
+
+After installing Firebase CLI and signing in to the project owner account, deploy the
+updated rules (this does not deploy or require Cloud Functions):
+
+```sh
+npm install -g firebase-tools
+firebase login
+firebase deploy --only firestore:rules
+```
+
+The website is then published through the existing GitHub Pages workflow.
+
+The browser app is made up of `index.html`, `app.js`, `calc.js`, `geofence.js`, and the company logos
 in `assets/`. The login screen alternates the Gateworx and GateLock logos. The browser tab
 and desktop application use Gateworx; the desktop window and installer use a simplified
 Gateworx symbol icon for clearer rendering at small sizes. The signed-in navigation logo
