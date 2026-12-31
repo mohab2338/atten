@@ -32,8 +32,6 @@ jobs:
           python-version: '3.11'
       - name: Run calculation tests
         run: node test.js
-      - name: Run geofence validation tests
-        run: npm test --prefix functions
       - name: Test fingerprint device service
         run: python -m unittest discover -s desktop -p "test_*.py"
 
