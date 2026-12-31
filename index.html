@@ -921,6 +921,26 @@
     .wfh-summary strong { color: #245c50; }
     .wfh-summary span, .wfh-summary p { color: #61766f; font-size: 13px; }
     .wfh-summary p { flex: 1 1 100%; margin: 0; overflow-wrap: anywhere; }
+    .geofence-punch-card {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 20px 22px;
+      border-color: #d3eee8;
+      background: linear-gradient(115deg, #effaf7, #fff 72%);
+    }
+    .geofence-punch-copy { display: grid; flex: 1 1 270px; gap: 5px; }
+    .geofence-punch-copy strong { color: #245c50; font-size: 17px; }
+    .geofence-punch-copy span { color: #61766f; font-size: 13px; }
+    .geofence-punch-result { flex-basis: 100%; margin: 0; color: #28745f; font-size: 14px; }
+    .geofence-punch-result.error { color: #a33547; }
+    .geofence-punch-card button { min-width: 165px; }
+    @media (max-width: 640px) {
+      .geofence-punch-card { align-items: stretch; padding: 17px; }
+      .geofence-punch-card button { width: 100%; }
+    }
     .toast-stack {
       position: fixed;
       z-index: 40;
@@ -1079,4 +1099,4 @@
   <header id="bar"></header>
   <main id="app"></main>
 <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script><script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script><script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script><script src="calc.js"></script><script src="app.js"></script></body></html>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script><script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script><script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script><script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-functions-compat.js"></script><script src="calc.js"></script><script src="app.js"></script></body></html>

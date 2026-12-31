@@ -26,7 +26,7 @@ service cloud.firestore {
 
     match /punches/{id} {
       allow read: if canSee(resource.data.uid);
-      allow write: if isAdmin();
+      allow create, update, delete: if isAdmin();
     }
 
     match /attendanceAdjustments/{id} {

@@ -59,6 +59,24 @@ Firestore for accounts and data, and exports attendance reports to Excel.
   Firestore rules block late manager submissions even if the app is offline; if nobody is
   signed in at the deadline, the status is recorded as closed on the next app visit.
   Publish the updated `firestore.rules` when deploying these changes.
+
+### Deploying mobile punch validation
+
+The geofence uses the Technical and Louran site coordinates in `functions/geofence.js`.
+Deploy the callable backend from the repository root with Firebase CLI after signing in
+to the project owner account (install Firebase CLI first if it is not already available):
+
+```sh
+npm install -g firebase-tools
+firebase login
+firebase deploy --only functions:submitGeofencePunch,firestore:rules
+```
+
+Firebase Functions deployment may require enabling billing in Google Cloud/Firebase.
+The rules change keeps punch creation, update, and deletion restricted to admins; employee
+punches are written only by the callable function. The website is then published through
+the existing GitHub Pages workflow. No service-account key needs to be added to the
+repository.
 - **Device synchronization** is a separate Python script (`sync.py`) that reads device
   punches and uploads them to Firestore. It is not part of the published website.
 - **Windows desktop app** wraps the attendance web interface in Electron and includes a
@@ -72,6 +90,15 @@ Firestore for accounts and data, and exports attendance reports to Excel.
   encrypted with Electron secure storage and is not sent to Firestore or included in
   the installer. GitHub Actions builds a Windows installer; the Android app is not
   included in this build.
+- **Mobile web punches** are available to employee and employee-manager profiles from
+  the `My time` view in popular mobile browsers with Geolocation API support, including
+  Safari and Chrome. A Firebase callable function verifies the
+  authenticated profile, GPS accuracy (50 m maximum), and distance from the nearest
+  configured site (80 m radius), then records the punch using Egypt local time. Punch-in
+  is before 12:30 PM; 12:30 PM and later records punch-out. The employee cannot select
+  the site, and browser clients cannot directly create or modify punch documents.
+  The GitHub Pages site remains the frontend; Firebase Functions provide the trusted
+  validation and require a Firebase billing plan for deployment.
 
 The browser app is made up of `index.html`, `app.js`, `calc.js`, and the company logos
 in `assets/`. The login screen alternates the Gateworx and GateLock logos. The browser tab

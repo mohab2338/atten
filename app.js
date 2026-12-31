@@ -24,6 +24,7 @@ let evaluationTimer;
 let deviceSettings = { devices: [], credentialConfigured: false, credentialFileName: '' };
 let discoveredDeviceUsers = [], deviceMessage = '', selectedDeviceId = '', editingDeviceId = '', pendingProvision = null;
 let devicePeriod = '7', deviceStart = '', deviceEnd = '';
+let geofenceBusy = false, geofenceMessage = null;
 const rowsOf = async q => (await q.get()).docs.map(d => ({ ...d.data(), key: d.id }));
 const timestampDate = value => typeof value?.toDate === 'function'
   ? value.toDate()
@@ -156,6 +157,22 @@ const clock = m => m === undefined ? '—' : `${String(Math.floor(m / 60)).padSt
 const weekday = d => new Date(d).toLocaleDateString('en-GB', { weekday: 'long', timeZone: 'UTC' });
 const person = id => users.find(u => u.id === id);
 const team = () => users.filter(u => u.manager === me.id);
+const geofencePunchPanel = () => {
+  if (window.desktopAPI) return '';
+  const now = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Africa/Cairo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+  }).format(new Date());
+  const type = now < '12:30' ? 'in' : 'out';
+  const status = geofenceMessage
+    ? `<p class="geofence-punch-result ${geofenceMessage.error ? 'error' : ''}" role="${geofenceMessage.error ? 'alert' : 'status'}">${esc(geofenceMessage.text)}</p>`
+    : '';
+  return `<section class="card geofence-punch-card">
+    <div class="geofence-punch-copy"><strong>Location punch · ${type === 'in' ? 'Punch in' : 'Punch out'}</strong>
+      <span>We’ll detect the nearest site automatically. Punching is available within 80 m of Technical or Louran; GPS accuracy must be 50 m or better.</span></div>
+    <button type="button" data-do="submitGeofencePunch" ${geofenceBusy ? 'disabled' : ''}>${geofenceBusy ? 'Checking location…' : `Punch ${type}`}</button>
+    ${status}
+  </section>`;
+};
 const currentTeamMemberId = () => {
   const members = team();
   if (!members.some(employee => employee.id === managerWho)) managerWho = members[0]?.id || '';
@@ -609,7 +626,7 @@ const views = {
       <p class="notice">Excuses immediately cover overlapping delay minutes. Verified overtime is pooled within the 25th–24th cycle and offsets remaining delay minute-for-minute; it is not a separate credit. Overtime must be supported by recorded punches. Manager rejection restores the canceled delay.</p>
       <h2 class="section-heading">Recent entries</h2>${entriesTable(userEntries(me.id).slice(0, 10), true)}`,
   'My time': () => pageHeading('My attendance', 'Review your recorded punches, daily attendance calculations, excuses, and overtime.')
-    + range() + workFromHomeSummary(me.id) + summary(report(me.id), me.id) + `<h2 class="section-heading">Daily attendance</h2>` + dayTable(me.id, report(me.id))
+    + geofencePunchPanel() + range() + workFromHomeSummary(me.id) + summary(report(me.id), me.id) + `<h2 class="section-heading">Daily attendance</h2>` + dayTable(me.id, report(me.id))
     + `<h2 class="section-heading">Excuses and overtime entered</h2>` + entriesTable(userEntries(me.id, from, to), true),
   'My team': () => pageHeading('My team', 'A summary of attendance and overtime for your team.')
     + managerEvaluationNotice()
@@ -777,6 +794,53 @@ function confirmAction(message, title = 'Please confirm') {
 }
 const actions = {
   logout: () => auth.signOut().then(() => location.reload()),
+  async submitGeofencePunch() {
+    if (!auth.currentUser || !['employee', 'manager'].includes(me?.role) || !me.employeeId) {
+      throw new Error('This account is not set up to record employee attendance punches.');
+    }
+    if (!navigator.geolocation) {
+      geofenceMessage = { error: true, text: 'This browser cannot provide location. Try an up-to-date browser such as Safari or Chrome over HTTPS.' };
+      render();
+      throw new Error(geofenceMessage.text);
+    }
+    geofenceBusy = true;
+    geofenceMessage = null;
+    render();
+    try {
+      const position = await new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(
+        resolve,
+        error => reject(error),
+        { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 }
+      ));
+      const submitPunch = firebase.app().functions('us-central1').httpsCallable('submitGeofencePunch');
+      const result = (await submitPunch({
+        latitude: position.coords.latitude,
+        longitude: position.coords.longitude,
+        accuracy: position.coords.accuracy
+      })).data;
+      const verb = result.alreadyRecorded ? 'A punch was already recorded' : 'Punch recorded';
+      geofenceMessage = {
+        error: false,
+        text: `${verb}: ${result.punchType === 'in' ? 'Punch in' : 'Punch out'} at ${result.site}, ${result.time} Egypt time. Location accuracy ${result.accuracyMeters} m.`
+      };
+      await load();
+    } catch (error) {
+      const message = error.code === 1
+        ? 'Location permission was denied. Allow location access for this site in iPhone Settings, then try again.'
+        : error.code === 2
+          ? 'Your phone could not determine your location. Move to an area with a clearer GPS signal and try again.'
+          : error.code === 3
+            ? 'Location lookup timed out. Check that Location Services are enabled and try again.'
+            : error.message || 'Punch could not be verified. Please try again.';
+      geofenceMessage = { error: true, text: message };
+      render();
+      if (message !== error.message) throw new Error(message);
+      throw error;
+    } finally {
+      geofenceBusy = false;
+      render();
+    }
+  },
   async saveEmailSettings() {
     const employees = {};
     document.querySelectorAll('.email-recipient').forEach(input => {
@@ -1193,7 +1257,7 @@ document.addEventListener('click', async e => {
     }
     else if (el.dataset.do) {
       await actions[el.dataset.do](el);
-      if (!['logout', 'export', 'template', 'selectEvaluationItems', 'applyEvaluationDecision'].includes(el.dataset.do)) await load();
+      if (!['logout', 'export', 'template', 'selectEvaluationItems', 'applyEvaluationDecision', 'submitGeofencePunch'].includes(el.dataset.do)) await load();
     }
   } catch (err) { notify(err.message, 'error'); }
 });
