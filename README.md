@@ -75,8 +75,8 @@ Firestore for accounts and data, and exports attendance reports to Excel.
   included in this build.
 - **Mobile web punches** are available to employee and employee-manager profiles from
   the `My time` view in popular mobile browsers with Geolocation API support, including
-  Safari and Chrome. The browser checks GPS accuracy (50 m maximum) and distance from
-  the nearest configured site (80 m radius), then records the punch using Egypt local
+  Safari and Chrome. The browser checks GPS accuracy (2,000 m maximum) and distance from
+  the Louran site (80 m radius), then records the punch using Egypt local
   time derived from the device clock. Punch-in is before 12:30 PM; 12:30 PM and later
   records punch-out. As with GPS, device time can be manipulated. The employee
   cannot select the site. To avoid requiring Firebase Functions or a billing-plan

@@ -1,30 +1,23 @@
 const assert = require('assert');
 const { allowedRadiusMeters, maxAccuracyMeters, sites, assessLocation, cairoDateTime, distanceMeters, nearestAllowedSite, punchType } = require('./geofence.js');
 const { applyForgotPunchPolicy, applyOvertimeOffsets, applyPenaltyExclusion, applyWorkFromHomeAllowance, calcDay, cycleOf, dedupe, salaryDeductionBreakdown, salaryDeductionDays, shiftMonths, toMin } = require('./calc.js');
-const siteDistance = distanceMeters(sites[0].latitude, sites[0].longitude, sites[1]);
-assert.ok(siteDistance > 240 && siteDistance < 245);
-assert.equal(Math.round(siteDistance - 2 * allowedRadiusMeters), 82);
-assert.equal(nearestAllowedSite(sites[0].latitude, sites[0].longitude, 5).name, 'Technical');
-assert.equal(nearestAllowedSite(sites[1].latitude, sites[1].longitude, 5).name, 'Louran');
-assert.equal(nearestAllowedSite(sites[0].latitude, sites[0].longitude, maxAccuracyMeters).name, 'Technical');
-assert.equal(assessLocation(sites[0].latitude, sites[0].longitude, 72).accuracyAccepted, false);
+assert.equal(sites.length, 1);
+assert.equal(sites[0].name, 'Louran');
+assert.equal(nearestAllowedSite(sites[0].latitude, sites[0].longitude, 5).name, 'Louran');
+assert.equal(nearestAllowedSite(sites[0].latitude, sites[0].longitude, maxAccuracyMeters).name, 'Louran');
+assert.equal(assessLocation(sites[0].latitude, sites[0].longitude, 72).accuracyAccepted, true);
 assert.equal(assessLocation(sites[0].latitude, sites[0].longitude, 72).withinRadius, true);
-assert.equal(assessLocation(sites[0].latitude, sites[0].longitude, 72).canPunch, false);
+assert.equal(assessLocation(sites[0].latitude, sites[0].longitude, 72).canPunch, true);
 assert.equal(assessLocation(31.25, 29.98, 5).accuracyAccepted, true);
 assert.equal(assessLocation(31.25, 29.98, 5).withinRadius, false);
 const boundaryLatitude = sites[0].latitude + allowedRadiusMeters / 6371000 * 180 / Math.PI;
-assert.equal(nearestAllowedSite(boundaryLatitude, sites[0].longitude, 5).name, 'Technical');
+assert.equal(nearestAllowedSite(boundaryLatitude, sites[0].longitude, 5).name, 'Louran');
 assert.throws(() => nearestAllowedSite(
   sites[0].latitude + (allowedRadiusMeters + 1) / 6371000 * 180 / Math.PI,
   sites[0].longitude,
   5
 ), /outside the allowed area/);
-assert.throws(() => nearestAllowedSite(sites[0].latitude, sites[0].longitude, 51), /GPS accuracy/);
-assert.throws(() => nearestAllowedSite(
-  (sites[0].latitude + sites[1].latitude) / 2,
-  (sites[0].longitude + sites[1].longitude) / 2,
-  5
-), /outside the allowed area/);
+assert.throws(() => nearestAllowedSite(sites[0].latitude, sites[0].longitude, 2001), /GPS accuracy/);
 assert.throws(() => nearestAllowedSite(91, 29.97, 5), /valid phone location/);
 assert.equal(punchType('12:29'), 'in');
 assert.equal(punchType('12:30'), 'out');

@@ -168,7 +168,7 @@ const geofencePunchPanel = () => {
     : '';
   return `<section class="card geofence-punch-card">
     <div class="geofence-punch-copy"><strong>Location punch · ${type === 'in' ? 'Punch in' : 'Punch out'}</strong>
-      <span>We’ll detect the nearest site automatically. Punching is available within ${AttendanceGeofence.allowedRadiusMeters} m of Technical or Louran; GPS accuracy must be ${AttendanceGeofence.maxAccuracyMeters} m or better. Punch time uses your device clock converted to Egypt time.</span></div>
+      <span>Location must be within ${AttendanceGeofence.allowedRadiusMeters} m of Louran. GPS accuracy must be ${AttendanceGeofence.maxAccuracyMeters} m or better. Punch time uses your device clock converted to Egypt time.</span></div>
     <div class="geofence-punch-actions">
       <button type="button" class="alt" data-do="checkGeofenceLocation" ${geofenceBusy ? 'disabled' : ''}>${geofenceBusy ? 'Checking location…' : 'Check my location'}</button>
       <button type="button" data-do="submitGeofencePunch" ${geofenceBusy ? 'disabled' : ''}>${`Punch ${type}`}</button>

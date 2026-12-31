@@ -41,7 +41,7 @@ service cloud.firestore {
           'uid', 'employeeId', 'site', 'date', 'time', 'punchType', 'source',
           'locationAccuracyMeters', 'distanceFromSiteMeters', 'recordedAt'
         ])
-        && request.resource.data.site in ['Technical', 'Louran']
+        && request.resource.data.site == 'Louran'
         && request.resource.data.date is string
         && request.resource.data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
         && request.resource.data.time is string
@@ -51,7 +51,7 @@ service cloud.firestore {
         && request.resource.data.source == 'geofence'
         && request.resource.data.locationAccuracyMeters is int
         && request.resource.data.locationAccuracyMeters >= 0
-        && request.resource.data.locationAccuracyMeters <= 50
+        && request.resource.data.locationAccuracyMeters <= 2000
         && request.resource.data.distanceFromSiteMeters is int
         && request.resource.data.distanceFromSiteMeters >= 0
         && request.resource.data.distanceFromSiteMeters <= 80

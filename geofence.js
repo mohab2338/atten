@@ -1,10 +1,9 @@
 const AttendanceGeofence = (() => {
   const sites = Object.freeze([
-    Object.freeze({ name: 'Technical', latitude: 31.244137, longitude: 29.973753 }),
     Object.freeze({ name: 'Louran', latitude: 31.246116, longitude: 29.974803 })
   ]);
   const allowedRadiusMeters = 80;
-  const maxAccuracyMeters = 50;
+  const maxAccuracyMeters = 2000;
 
   function distanceMeters(latitude, longitude, site) {
     const radians = degrees => degrees * Math.PI / 180;
