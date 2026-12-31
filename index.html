@@ -937,8 +937,10 @@
     .geofence-punch-result { flex-basis: 100%; margin: 0; color: #28745f; font-size: 14px; }
     .geofence-punch-result.error { color: #a33547; }
     .geofence-punch-card button { min-width: 165px; }
+    .geofence-punch-actions { display: flex; flex-wrap: wrap; gap: 10px; }
     @media (max-width: 640px) {
       .geofence-punch-card { align-items: stretch; padding: 17px; }
+      .geofence-punch-actions { flex-direction: column; }
       .geofence-punch-card button { width: 100%; }
     }
     .toast-stack {

@@ -169,7 +169,10 @@ const geofencePunchPanel = () => {
   return `<section class="card geofence-punch-card">
     <div class="geofence-punch-copy"><strong>Location punch · ${type === 'in' ? 'Punch in' : 'Punch out'}</strong>
       <span>We’ll detect the nearest site automatically. Punching is available within ${AttendanceGeofence.allowedRadiusMeters} m of Technical or Louran; GPS accuracy must be ${AttendanceGeofence.maxAccuracyMeters} m or better. Punch time uses your device clock converted to Egypt time.</span></div>
-    <button type="button" data-do="submitGeofencePunch" ${geofenceBusy ? 'disabled' : ''}>${geofenceBusy ? 'Checking location…' : `Punch ${type}`}</button>
+    <div class="geofence-punch-actions">
+      <button type="button" class="alt" data-do="checkGeofenceLocation" ${geofenceBusy ? 'disabled' : ''}>${geofenceBusy ? 'Checking location…' : 'Check my location'}</button>
+      <button type="button" data-do="submitGeofencePunch" ${geofenceBusy ? 'disabled' : ''}>${`Punch ${type}`}</button>
+    </div>
     ${status}
   </section>`;
 };
@@ -794,6 +797,46 @@ function confirmAction(message, title = 'Please confirm') {
 }
 const actions = {
   logout: () => auth.signOut().then(() => location.reload()),
+  async checkGeofenceLocation() {
+    if (!auth.currentUser || !['employee', 'manager'].includes(me?.role) || !me.employeeId) {
+      throw new Error('This account is not set up to record employee attendance punches.');
+    }
+    if (!navigator.geolocation) {
+      geofenceMessage = { error: true, text: 'This browser cannot provide location. Try an up-to-date browser such as Safari or Chrome over HTTPS.' };
+      render();
+      return;
+    }
+    geofenceBusy = true;
+    geofenceMessage = null;
+    render();
+    try {
+      const position = await new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(
+        resolve,
+        error => reject(error),
+        { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 }
+      ));
+      const { latitude, longitude, accuracy } = position.coords;
+      const location = AttendanceGeofence.assessLocation(latitude, longitude, accuracy);
+      const accuracyStatus = location.accuracyAccepted ? 'GPS accuracy is acceptable' : 'GPS accuracy is too low';
+      const radiusStatus = location.withinRadius ? 'inside the allowed radius' : 'outside the allowed radius';
+      geofenceMessage = {
+        error: !location.canPunch,
+        text: `Location check only — no punch recorded. GPS accuracy: about ${Math.round(location.accuracy)} m (${accuracyStatus}; limit ${AttendanceGeofence.maxAccuracyMeters} m). Nearest site: ${location.name}, about ${Math.round(location.distance)} m away (${radiusStatus}; limit ${AttendanceGeofence.allowedRadiusMeters} m). ${location.canPunch ? 'This reading is eligible for a punch.' : 'A punch would not be accepted here.'}`
+      };
+    } catch (error) {
+      const message = error.code === 1
+        ? 'Location permission was denied. Allow location access for this site in iPhone Settings, then try again.'
+        : error.code === 2
+          ? 'Your phone could not determine your location. Move to an area with a clearer GPS signal and try again.'
+          : error.code === 3
+            ? 'Location lookup timed out. Check that Location Services are enabled and try again.'
+            : error.message || 'Location could not be checked. Please try again.';
+      geofenceMessage = { error: true, text: message };
+    } finally {
+      geofenceBusy = false;
+      render();
+    }
+  },
   async submitGeofencePunch() {
     if (!auth.currentUser || !['employee', 'manager'].includes(me?.role) || !me.employeeId) {
       throw new Error('This account is not set up to record employee attendance punches.');
@@ -1273,7 +1316,7 @@ document.addEventListener('click', async e => {
     }
     else if (el.dataset.do) {
       await actions[el.dataset.do](el);
-      if (!['logout', 'export', 'template', 'selectEvaluationItems', 'applyEvaluationDecision', 'submitGeofencePunch'].includes(el.dataset.do)) await load();
+      if (!['logout', 'export', 'template', 'selectEvaluationItems', 'applyEvaluationDecision', 'submitGeofencePunch', 'checkGeofenceLocation'].includes(el.dataset.do)) await load();
     }
   } catch (err) { notify(err.message, 'error'); }
 });

@@ -16,17 +16,31 @@ const AttendanceGeofence = (() => {
     return 6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   }
 
-  function nearestAllowedSite(latitude, longitude, accuracy) {
+  function assessLocation(latitude, longitude, accuracy) {
     if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90
       || !Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
       throw new RangeError('A valid phone location is required. Please try again.');
     }
-    if (!Number.isFinite(accuracy) || accuracy < 0 || accuracy > maxAccuracyMeters) {
-      throw new RangeError(`GPS accuracy must be ${maxAccuracyMeters} m or better. Move to a place with a clearer view of the sky and try again.`);
+    if (!Number.isFinite(accuracy) || accuracy < 0) {
+      throw new RangeError('The phone did not return a valid GPS accuracy reading. Please try again.');
     }
     const nearest = sites.map(site => ({ ...site, distance: distanceMeters(latitude, longitude, site) }))
       .sort((left, right) => left.distance - right.distance)[0];
-    if (nearest.distance > allowedRadiusMeters) {
+    return {
+      ...nearest,
+      accuracy,
+      accuracyAccepted: accuracy <= maxAccuracyMeters,
+      withinRadius: nearest.distance <= allowedRadiusMeters,
+      canPunch: accuracy <= maxAccuracyMeters && nearest.distance <= allowedRadiusMeters
+    };
+  }
+
+  function nearestAllowedSite(latitude, longitude, accuracy) {
+    const nearest = assessLocation(latitude, longitude, accuracy);
+    if (!nearest.accuracyAccepted) {
+      throw new RangeError(`GPS accuracy must be ${maxAccuracyMeters} m or better. Your current reading is about ${Math.round(nearest.accuracy)} m. Move to a place with a clearer view of the sky and try again.`);
+    }
+    if (!nearest.withinRadius) {
       throw new RangeError(`You are outside the allowed area. The nearest site is ${nearest.name}, about ${Math.round(nearest.distance)} m away; move within ${allowedRadiusMeters} m and try again.`);
     }
     return nearest;
@@ -52,6 +66,7 @@ const AttendanceGeofence = (() => {
   const punchType = time => time < '12:30' ? 'in' : 'out';
   return Object.freeze({
     allowedRadiusMeters,
+    assessLocation,
     cairoDateTime,
     distanceMeters,
     maxAccuracyMeters,

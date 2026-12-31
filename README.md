@@ -82,6 +82,8 @@ Firestore for accounts and data, and exports attendance reports to Excel.
   cannot select the site. To avoid requiring Firebase Functions or a billing-plan
   upgrade, the browser writes punches directly to Firestore and the rules limit creation
   to the signed-in employee and validate required fields and reported bounds.
+  The **Check my location** control reports the phone's GPS accuracy and distance to the
+  nearest site without recording a punch.
   **Firestore rules cannot verify the phone's actual GPS coordinates or enforce the
   distance calculation. A technically motivated user can bypass the browser check and
   submit fabricated location values. This is a convenience-level control, not
