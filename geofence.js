@@ -2,8 +2,7 @@ const AttendanceGeofence = (() => {
   const sites = Object.freeze([
     Object.freeze({ name: 'Louran', latitude: 31.246116, longitude: 29.974803 })
   ]);
-  const allowedRadiusMeters = 80;
-  const maxAccuracyMeters = 2000;
+  const allowedRadiusMeters = 100;
 
   function distanceMeters(latitude, longitude, site) {
     const radians = degrees => degrees * Math.PI / 180;
@@ -28,17 +27,13 @@ const AttendanceGeofence = (() => {
     return {
       ...nearest,
       accuracy,
-      accuracyAccepted: accuracy <= maxAccuracyMeters,
       withinRadius: nearest.distance <= allowedRadiusMeters,
-      canPunch: accuracy <= maxAccuracyMeters && nearest.distance <= allowedRadiusMeters
+      canPunch: nearest.distance <= allowedRadiusMeters
     };
   }
 
   function nearestAllowedSite(latitude, longitude, accuracy) {
     const nearest = assessLocation(latitude, longitude, accuracy);
-    if (!nearest.accuracyAccepted) {
-      throw new RangeError(`GPS accuracy must be ${maxAccuracyMeters} m or better. Your current reading is about ${Math.round(nearest.accuracy)} m. Move to a place with a clearer view of the sky and try again.`);
-    }
     if (!nearest.withinRadius) {
       throw new RangeError(`You are outside the allowed area. The nearest site is ${nearest.name}, about ${Math.round(nearest.distance)} m away; move within ${allowedRadiusMeters} m and try again.`);
     }
@@ -68,7 +63,6 @@ const AttendanceGeofence = (() => {
     assessLocation,
     cairoDateTime,
     distanceMeters,
-    maxAccuracyMeters,
     nearestAllowedSite,
     punchType,
     sites

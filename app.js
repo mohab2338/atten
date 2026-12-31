@@ -168,7 +168,7 @@ const geofencePunchPanel = () => {
     : '';
   return `<section class="card geofence-punch-card">
     <div class="geofence-punch-copy"><strong>Location punch · ${type === 'in' ? 'Punch in' : 'Punch out'}</strong>
-      <span>Location must be within ${AttendanceGeofence.allowedRadiusMeters} m of Louran. GPS accuracy must be ${AttendanceGeofence.maxAccuracyMeters} m or better. Punch time uses your device clock converted to Egypt time.</span></div>
+      <span>Location must be within ${AttendanceGeofence.allowedRadiusMeters} m of Louran. GPS accuracy is displayed for information but does not block a punch. Punch time uses your device clock converted to Egypt time.</span></div>
     <div class="geofence-punch-actions">
       <button type="button" class="alt" data-do="checkGeofenceLocation" ${geofenceBusy ? 'disabled' : ''}>${geofenceBusy ? 'Checking location…' : 'Check my location'}</button>
       <button type="button" data-do="submitGeofencePunch" ${geofenceBusy ? 'disabled' : ''}>${`Punch ${type}`}</button>
@@ -817,11 +817,10 @@ const actions = {
       ));
       const { latitude, longitude, accuracy } = position.coords;
       const location = AttendanceGeofence.assessLocation(latitude, longitude, accuracy);
-      const accuracyStatus = location.accuracyAccepted ? 'GPS accuracy is acceptable' : 'GPS accuracy is too low';
       const radiusStatus = location.withinRadius ? 'inside the allowed radius' : 'outside the allowed radius';
       geofenceMessage = {
         error: !location.canPunch,
-        text: `Location check only — no punch recorded. GPS accuracy: about ${Math.round(location.accuracy)} m (${accuracyStatus}; limit ${AttendanceGeofence.maxAccuracyMeters} m). Nearest site: ${location.name}, about ${Math.round(location.distance)} m away (${radiusStatus}; limit ${AttendanceGeofence.allowedRadiusMeters} m). ${location.canPunch ? 'This reading is eligible for a punch.' : 'A punch would not be accepted here.'}`
+        text: `Location check only — no punch recorded. Reported GPS accuracy: about ${Math.round(location.accuracy)} m (informational). Nearest site: ${location.name}, about ${Math.round(location.distance)} m away (${radiusStatus}; limit ${AttendanceGeofence.allowedRadiusMeters} m). ${location.canPunch ? 'This reading is eligible for a punch.' : 'A punch would not be accepted here.'}`
       };
     } catch (error) {
       const message = error.code === 1

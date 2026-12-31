@@ -51,10 +51,9 @@ service cloud.firestore {
         && request.resource.data.source == 'geofence'
         && request.resource.data.locationAccuracyMeters is int
         && request.resource.data.locationAccuracyMeters >= 0
-        && request.resource.data.locationAccuracyMeters <= 2000
         && request.resource.data.distanceFromSiteMeters is int
         && request.resource.data.distanceFromSiteMeters >= 0
-        && request.resource.data.distanceFromSiteMeters <= 80
+        && request.resource.data.distanceFromSiteMeters <= 100
         && request.resource.data.recordedAt == request.time
         && id == request.resource.data.uid + '_' + request.resource.data.date
           + '_' + request.resource.data.time);
